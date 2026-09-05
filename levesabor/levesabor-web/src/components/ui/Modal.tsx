@@ -17,6 +17,10 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
   const previouslyFocused = useRef<HTMLElement | null>(null);
   const titleId = useId();
 
+  // Efeito de abertura/fecho — depende só de `open`. Não pode depender de `onClose`:
+  // esse prop pode ser recriado a cada render do chamador (ex. formulário com estado
+  // local), e se entrasse nas deps o focus() abaixo reexecutava a cada re-render,
+  // roubando o foco de volta para o diálogo (ver mesma correcção em BottomSheet.tsx).
   useEffect(() => {
     if (!open) return;
 
@@ -25,6 +29,17 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused.current?.focus();
+    };
+  }, [open]);
+
+  // Efeito à parte para o Escape — pode depender de `onClose` com segurança, já que
+  // recriar o listener não tem efeito colateral visível (ao contrário do focus() acima).
+  useEffect(() => {
+    if (!open) return;
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -35,8 +50,6 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-      previouslyFocused.current?.focus();
     };
   }, [open, onClose]);
 

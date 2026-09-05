@@ -1,18 +1,33 @@
-/* FE-A04 · Início — hub pós-login: layout da página */
+/* FE-A04 · Início — hub pós-login: layout da página
+   Fundo com foto (public/images/inicio-bg.jpg) + véu em gradiente --cream para o texto
+   continuar legível; cards em vidro fosco (.glass) só nesta página — Card.tsx global fica
+   inalterado para os restantes ecrãs. */
 .main {
   display: flex;
   flex-direction: column;
   gap: 16px;
   padding: 20px 16px 32px;
-  max-width: 640px;
+  max-width: 720px;
   margin: 0 auto;
+  background-image: linear-gradient(180deg, rgba(246, 236, 220, 0.92) 0%, rgba(246, 236, 220, 0.75) 220px, rgba(246, 236, 220, 0.88) 100%),
+    url("/images/inicio-bg.jpg");
+  background-size: 120%;
+  background-position: top center;
+  background-repeat: no-repeat;
+  min-height: 100%;
 }
 
 .header {
   display: flex;
-  flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.headerText {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .greeting {
@@ -23,22 +38,66 @@
   color: var(--ink);
 }
 
+.headerSubtitle {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  color: var(--clay);
+  max-width: 46ch;
+}
+
 .headerSkeleton {
   margin-bottom: 4px;
 }
 
-.progressRow {
+.progressPill {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 8px;
+  gap: 8px;
+  flex: none;
+  padding: 6px 12px 6px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(36, 26, 20, 0.08);
 }
 
 .streakText {
   margin: 0;
   font-family: var(--font-body);
-  font-size: 0.85rem;
+  font-size: 0.78rem;
   color: var(--clay);
+  max-width: 20ch;
+}
+
+/* Grelha dos 4 cards secundários — 1 coluna em mobile, 2 colunas a partir de 640px (mesmo
+   breakpoint usado noutros ecrãs do portal cliente). */
+.grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+@media (min-width: 640px) {
+  .grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* Vidro fosco — só aplicado dentro de /inicio; Card.tsx mantém o fundo sólido por omissão
+   para os restantes ecrãs. */
+.glass {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.cardHeadRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .section {
@@ -130,10 +189,6 @@
 }
 
 /* FE-W05 · Cartão de entrada para /receitas (catálogo navegável) */
-.recipesCard {
-  padding: 14px 16px;
-}
-
 .recipesLink {
   display: flex;
   align-items: center;

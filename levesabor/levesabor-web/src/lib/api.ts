@@ -2,11 +2,17 @@
 // Contrato: docs/plano/03-backend-plan.md §3 e §8 (OpenAPI = fonte de verdade, cartão MOCK-01)
 import { QueryClient } from "@tanstack/react-query";
 
+export type ApiFieldError = {
+  field: string; // caminho técnico (ex. "ingredients[4].quantity") — só para localizar o campo, nunca mostrar tal e qual
+  message: string; // mensagem pt-PT pronta a mostrar
+};
+
 export type ApiResponse<T> = {
   status: "success" | "error";
   code?: string;    // LSAxxx em erro
   message?: string; // mensagem pt-PT pronta a mostrar
   data: T;
+  fieldErrors?: ApiFieldError[];
 };
 
 const BASE_URL =
@@ -28,11 +34,13 @@ export function setAccessToken(token: string | null): void {
 
 export class ApiError extends Error {
   code?: string;
+  fieldErrors?: ApiFieldError[];
 
-  constructor(message: string, code?: string) {
+  constructor(message: string, code?: string, fieldErrors?: ApiFieldError[]) {
     super(message);
     this.name = "ApiError";
     this.code = code;
+    this.fieldErrors = fieldErrors;
   }
 }
 
@@ -96,7 +104,7 @@ async function request<T>(path: string, init: RequestInit | undefined, isRetry: 
 
   const body = (await res.json()) as ApiResponse<T>;
   if (body.status === "error") {
-    throw new ApiError(body.message ?? "Ocorreu um erro inesperado.", body.code);
+    throw new ApiError(body.message ?? "Ocorreu um erro inesperado.", body.code, body.fieldErrors);
   }
   return body.data;
 }

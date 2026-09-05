@@ -1111,7 +1111,7 @@ export interface components {
             onlyValidRows: boolean;
         };
         /** @enum {string} */
-        RecipeStatus: "DRAFT" | "PUBLISHED";
+        RecipeStatus: "DRAFT" | "PUBLISHED" | "AI_GENERATED";
         Recipe: {
             /** Format: int64 */
             id?: number;
@@ -1124,6 +1124,7 @@ export interface components {
             kcal?: number;
             macros?: components["schemas"]["Macros"];
             status?: components["schemas"]["RecipeStatus"];
+            generatedForUserId?: number | null;
             likeCount?: number;
             dislikeCount?: number;
             ingredients?: components["schemas"]["RecipeIngredientLine"][];
@@ -1166,6 +1167,7 @@ export interface components {
             fiberPer100g?: number;
             referencePriceMt?: number | null;
             active?: boolean;
+            containsGluten?: boolean;
         };
         IngredientRequest: {
             name: string;
@@ -1179,6 +1181,7 @@ export interface components {
             referencePriceMt?: number | null;
             /** @default true */
             active: boolean;
+            containsGluten: boolean;
         };
         IngredientEnvelope: components["schemas"]["ApiResponseVoid"] & {
             data?: components["schemas"]["Ingredient"];

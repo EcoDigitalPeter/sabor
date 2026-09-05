@@ -16,6 +16,9 @@ public interface MealPlanEntryRepository extends JpaRepository<MealPlanEntry, Lo
      */
     List<MealPlanEntry> findByDay_IdInOrderByIdAsc(List<Long> dayIds);
 
+    /** Usado por {@code RecipeService#delete} para recusar a eliminacao de uma receita ainda em uso num plano. */
+    boolean existsByRecipeId(Long recipeId);
+
     /**
      * Traz a entrada com o dia e o plano associados numa unica query
      * (join fetch), para {@code MealPlanService} poder verificar

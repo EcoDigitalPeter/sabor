@@ -60,7 +60,8 @@ public class IngredientService {
             request.carbsPer100g(),
             request.fatPer100g(),
             request.fiberPer100g(),
-            request.referencePriceMt()
+            request.referencePriceMt(),
+            request.containsGluten()
         );
         ingredient = ingredients.save(ingredient);
         audit.record(actor, "ingredient.create", "Ingredient", ingredient.id());
@@ -83,7 +84,8 @@ public class IngredientService {
             request.fatPer100g(),
             request.fiberPer100g(),
             request.referencePriceMt(),
-            request.active()
+            request.active(),
+            request.containsGluten()
         );
         audit.record(actor, "ingredient.update", "Ingredient", ingredient.id());
         return ingredient;

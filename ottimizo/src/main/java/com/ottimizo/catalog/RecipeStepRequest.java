@@ -3,6 +3,6 @@ package com.ottimizo.catalog;
 import jakarta.validation.constraints.NotBlank;
 
 public record RecipeStepRequest(
-    @NotBlank String text
+    @NotBlank(message = "Indique o texto do passo.") String text
 ) {
 }

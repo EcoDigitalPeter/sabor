@@ -15,6 +15,7 @@ public record IngredientResponse(
     BigDecimal fiberPer100g,
     BigDecimal referencePriceMt,
     boolean active,
+    boolean containsGluten,
     OffsetDateTime createdAt,
     OffsetDateTime updatedAt
 ) {
@@ -32,6 +33,7 @@ public record IngredientResponse(
             ingredient.fiberPer100g(),
             ingredient.referencePriceMt(),
             ingredient.active(),
+            ingredient.containsGluten(),
             ingredient.createdAt(),
             ingredient.updatedAt()
         );

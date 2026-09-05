@@ -35,7 +35,7 @@ export const metadata: Metadata = {
   manifest: "/manifest.webmanifest",
 };
 
-export const viewport: Viewport = { themeColor: "#C43E1C" };
+export const viewport: Viewport = { themeColor: "#C03D1B" }; // FE Task-0: escurecido p/ AA (ver tokens.css --terracotta)
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

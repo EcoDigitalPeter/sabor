@@ -95,94 +95,118 @@ export default function InicioPage() {
       {!isOnline ? <OfflineBanner message="Estás offline — a mostrar a última versão guardada." /> : null}
 
       <header className={styles.header}>
-        {firstName ? (
-          <h1 className={styles.greeting}>
-            {timeOfDayGreeting()}, {firstName}
-          </h1>
-        ) : null}
+        <div className={styles.headerText}>
+          {firstName ? (
+            <h1 className={styles.greeting}>
+              {timeOfDayGreeting()}, {firstName}
+            </h1>
+          ) : null}
+          <p className={styles.headerSubtitle}>Prepara a tua semana com ingredientes frescos e receitas para ti.</p>
+        </div>
         {days.length > 0 ? (
-          <div className={styles.progressRow}>
+          <div className={styles.progressPill}>
             <MonthProgressRing completedDays={completedDaysCount} totalDays={days.length} size="sm" />
             <p className={styles.streakText}>{streakLabel(streak)}</p>
           </div>
         ) : null}
       </header>
 
-      <Card className={styles.section}>
-        <h2 className={styles.sectionTitle}>Refeições de hoje</h2>
-        {visibleEntries.length > 0 ? (
-          <div className={styles.mealList}>
-            {visibleEntries.map((entry) => (
-              <MealCard key={entry.id} entry={entry} href={`/plano/refeicao/${entry.id}`} />
-            ))}
-            {hiddenCount > 0 ? <Chip className={styles.hiddenChip}>+{hiddenCount}</Chip> : null}
+      <div className={styles.grid}>
+        <Card className={`${styles.section} ${styles.glass}`}>
+          <div className={styles.cardHeadRow}>
+            <h2 className={styles.sectionTitle}>Refeições de hoje</h2>
+            <Chip variant="cream">{visibleEntries.length > 0 ? `${todayEntries.length}` : "Vazio"}</Chip>
           </div>
-        ) : (
-          <p className={styles.sectionEmptyText}>Sem refeições previstas para hoje.</p>
-        )}
-        <Link href="/plano" className={styles.sectionLink}>
-          Ver plano completo
-        </Link>
-      </Card>
+          {visibleEntries.length > 0 ? (
+            <div className={styles.mealList}>
+              {visibleEntries.map((entry) => (
+                <MealCard key={entry.id} entry={entry} href={`/plano/refeicao/${entry.id}`} />
+              ))}
+              {hiddenCount > 0 ? <Chip className={styles.hiddenChip}>+{hiddenCount}</Chip> : null}
+            </div>
+          ) : (
+            <p className={styles.sectionEmptyText}>Sem refeições previstas para hoje.</p>
+          )}
+          <Link href="/plano" className={styles.sectionLink}>
+            Ver plano completo
+          </Link>
+        </Card>
 
-      {/* FE-W05/F1-CLI-08 · ponto de entrada para o catálogo de receitas navegável — BottomNav já
-          tem 4 itens (Início/Plano/Compras/Perfil), acrescentar um 5º ficaria apertado num layout
-          mobile-first, por isso o acesso vive aqui no dashboard. */}
-      <Card className={styles.recipesCard}>
-        <Link href="/receitas" className={styles.recipesLink}>
-          <BookOpen size={20} aria-hidden="true" />
-          <div>
+        {/* FE-W05/F1-CLI-08 · ponto de entrada para o catálogo de receitas navegável — BottomNav já
+            tem 4 itens (Início/Plano/Compras/Perfil), acrescentar um 5º ficaria apertado num layout
+            mobile-first, por isso o acesso vive aqui no dashboard. */}
+        <Card className={`${styles.section} ${styles.glass}`}>
+          <div className={styles.cardHeadRow}>
             <h2 className={styles.sectionTitle}>Receitas</h2>
-            <p className={styles.sectionText}>Explora o catálogo todo, com filtro por dieta</p>
+            <Chip variant="cream">Catálogo</Chip>
           </div>
-        </Link>
-      </Card>
-
-      {isShoppingLoading || shoppingList ? (
-        <Card className={styles.section}>
-          <h2 className={styles.sectionTitle}>Compras</h2>
-          {isShoppingLoading ? (
-            <Skeleton variant="text" width="50%" height="1em" />
-          ) : (
-            <>
-              <p className={styles.sectionText}>
-                {shoppingList?.checkedItems ?? 0}/{shoppingList?.totalItems ?? 0} comprados
-              </p>
-              <Link href="/compras" className={styles.sectionLink}>
-                Ver lista de compras
-              </Link>
-            </>
-          )}
+          <Link href="/receitas" className={styles.recipesLink}>
+            <BookOpen size={20} aria-hidden="true" />
+            <p className={styles.sectionText}>Explora o catálogo todo, com filtro por dieta</p>
+          </Link>
+          <Link href="/receitas" className={styles.sectionLink}>
+            Navegar inspirações
+          </Link>
         </Card>
-      ) : null}
 
-      {!isOrdersError ? (
-        <Card className={styles.section}>
-          <h2 className={styles.sectionTitle}>Encomendas</h2>
-          {isOrdersLoading ? (
-            <Skeleton variant="text" width="50%" height="1em" />
-          ) : latestOrder ? (
-            <>
-              <div className={styles.orderRow}>
-                <StatusBadge status={latestOrder.status ?? "PENDENTE"} />
-                <span className={styles.sectionText}>{latestOrder.storeName}</span>
-              </div>
-              <Link href="/encomendas" className={styles.sectionLink}>
-                Ver minhas encomendas
-              </Link>
-            </>
-          ) : (
-            <>
-              <p className={styles.sectionEmptyText}>Ainda não tens encomendas.</p>
-              <Link href="/compras/encomendar" className={styles.sectionLink}>
-                Encomendar rancho
-              </Link>
-            </>
-          )}
-        </Card>
-      ) : null}
+        {isShoppingLoading || shoppingList ? (
+          <Card className={`${styles.section} ${styles.glass}`}>
+            <div className={styles.cardHeadRow}>
+              <h2 className={styles.sectionTitle}>Compras</h2>
+              {!isShoppingLoading ? (
+                <Chip variant="cream">
+                  {(shoppingList?.checkedItems ?? 0) >= (shoppingList?.totalItems ?? 0) && (shoppingList?.totalItems ?? 0) > 0
+                    ? "Completo"
+                    : "Pendente"}
+                </Chip>
+              ) : null}
+            </div>
+            {isShoppingLoading ? (
+              <Skeleton variant="text" width="50%" height="1em" />
+            ) : (
+              <>
+                <p className={styles.sectionText}>
+                  {shoppingList?.checkedItems ?? 0}/{shoppingList?.totalItems ?? 0} comprados
+                </p>
+                <Link href="/compras" className={styles.sectionLink}>
+                  Ver lista de compras
+                </Link>
+              </>
+            )}
+          </Card>
+        ) : null}
 
-      <Card className={styles.adHocCard}>
+        {!isOrdersError ? (
+          <Card className={`${styles.section} ${styles.glass}`}>
+            <div className={styles.cardHeadRow}>
+              <h2 className={styles.sectionTitle}>Encomendas</h2>
+              {!isOrdersLoading ? <Chip variant="cream">{latestOrder ? "Em curso" : "Sem pedidos"}</Chip> : null}
+            </div>
+            {isOrdersLoading ? (
+              <Skeleton variant="text" width="50%" height="1em" />
+            ) : latestOrder ? (
+              <>
+                <div className={styles.orderRow}>
+                  <StatusBadge status={latestOrder.status ?? "PENDENTE"} />
+                  <span className={styles.sectionText}>{latestOrder.storeName}</span>
+                </div>
+                <Link href="/encomendas" className={styles.sectionLink}>
+                  Ver minhas encomendas
+                </Link>
+              </>
+            ) : (
+              <>
+                <p className={styles.sectionEmptyText}>Ainda não tens encomendas.</p>
+                <Link href="/compras/encomendar" className={styles.sectionLink}>
+                  Encomendar rancho
+                </Link>
+              </>
+            )}
+          </Card>
+        ) : null}
+      </div>
+
+      <Card className={`${styles.adHocCard} ${styles.glass}`}>
         <p className={styles.adHocText}>Não sabes o que cozinhar agora?</p>
         <Link href="/plano/pedir-agora" className={styles.adHocCta}>
           Pedir uma receita

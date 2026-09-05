@@ -62,7 +62,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void handleInvalidBody_joinsFieldErrorsWithSemicolon() {
+    void handleInvalidBody_returnsGenericMessageAndPerFieldErrors() {
         MethodArgumentNotValidException ex = mock(MethodArgumentNotValidException.class);
         BindingResult bindingResult = mock(BindingResult.class);
         when(ex.getBindingResult()).thenReturn(bindingResult);
@@ -75,7 +75,11 @@ class GlobalExceptionHandlerTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody().code()).isEqualTo("LSA001_VALIDATION");
-        assertThat(response.getBody().message()).isEqualTo("goal: obrigatorio; mealsPerDay: fora do intervalo");
+        assertThat(response.getBody().message()).isEqualTo("Verifique os campos assinalados.");
+        assertThat(response.getBody().fieldErrors()).containsExactly(
+            new ApiResponse.FieldErrorDto("goal", "obrigatorio"),
+            new ApiResponse.FieldErrorDto("mealsPerDay", "fora do intervalo")
+        );
     }
 
     @Test
@@ -101,7 +105,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void handleConstraint_joinsPropertyPathAndMessage() {
+    void handleConstraint_returnsGenericMessageAndPerFieldError() {
         ConstraintViolation<?> violation = mock(ConstraintViolation.class);
         Path path = mock(Path.class);
         when(path.toString()).thenReturn("email");
@@ -113,6 +117,9 @@ class GlobalExceptionHandlerTest {
         ResponseEntity<ApiResponse<Void>> response = handler.handleConstraint(ex);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(response.getBody().message()).isEqualTo("email: formato invalido");
+        assertThat(response.getBody().message()).isEqualTo("Verifique os campos assinalados.");
+        assertThat(response.getBody().fieldErrors()).containsExactly(
+            new ApiResponse.FieldErrorDto("email", "formato invalido")
+        );
     }
 }

@@ -2,10 +2,13 @@ package com.ottimizo.plans;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ottimizo.catalog.Ingredient;
+import com.ottimizo.catalog.IngredientCatalogService;
 import com.ottimizo.catalog.MealFeedbackService;
 import com.ottimizo.catalog.Recipe;
 import com.ottimizo.catalog.RecipeCatalogService;
 import com.ottimizo.catalog.RecipeImageService;
+import com.ottimizo.catalog.RecipeIngredientRequest;
 import com.ottimizo.catalog.RecipeService;
 import com.ottimizo.catalog.RecipeSnapshotFactory;
 import com.ottimizo.catalog.RecipeStatus;
@@ -15,11 +18,15 @@ import com.ottimizo.common.error.ServiceException;
 import com.ottimizo.common.security.CurrentUser;
 import com.ottimizo.profile.ClientProfile;
 import com.ottimizo.profile.ClientProfileRepository;
+import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -44,17 +51,27 @@ import org.springframework.transaction.annotation.Transactional;
  * <p><b>IA + anti-alucinacao (mesmo principio de {@link AiMealPlanService}):
  * </b> reaproveita-se {@link RecipeCatalogService#eligibleFor} (BE-C02,
  * mesmos filtros duros de saude/alergia + feedback) para obter o catalogo
- * elegivel, e a IA escolhe UM {@code recipeId} dessa lista tendo em conta o
- * objectivo/observacoes do pedido — nunca inventa uma receita nova. Se a IA
- * falhar ou devolver um id fora da lista elegivel, cai-se na primeira
- * elegivel (ordenacao ja prioriza "gostei", mesmo criterio deterministico
- * usado em {@link MealPlanSwapService}) em vez de falhar o pedido inteiro.
+ * elegivel como inspiracao de estilo, mas a composicao nova e feita a partir
+ * de ingredientes curados vindos de {@link IngredientCatalogService}. A IA
+ * nunca inventa ingrediente nem macros: devolve linhas de ingrediente por id
+ * e {@link RecipeService#createGenerated} persiste a receita real com macros
+ * recalculados pelo catalogo. Se a IA falhar ou devolver ingrediente fora da
+ * lista elegivel, cai-se numa receita existente do catalogo (ordenacao ja
+ * prioriza "gostei", mesmo criterio deterministico usado em
+ * {@link MealPlanSwapService}) em vez de falhar o pedido inteiro; esse
+ * fallback continua a ser escolha de existente porque e' a rede de seguranca
+ * barata/segura quando a IA nao consegue compor.
  *
- * <p><b>Sem filtro por {@code mealSlot}:</b> mesma decisao de ambito ja
- * registada em {@code MealPlanSwapService} — {@link Recipe} nao tem um campo
- * equivalente a {@link MealSlot} (so {@code mealTag}, texto livre); o
- * {@code mealSlot} pedido e guardado no pedido para contexto, mas nao filtra
- * o catalogo elegivel.
+ * <p><b>{@code mealSlot} nao filtra o catalogo elegivel enviado a IA</b>
+ * (mesma decisao de ambito ja registada em {@code MealPlanSwapService} —
+ * {@link Recipe} nao tem um campo equivalente a {@link MealSlot}, so
+ * {@code mealTag} texto livre): a IA recebe o {@code mealTag} de cada receita
+ * e o {@code mealSlot} pedido no prompt e decide com base nisso. No
+ * <b>fallback deterministico</b> (IA indisponivel/invalida), no entanto,
+ * prefere-se a primeira receita elegivel cujo {@code mealTag} corresponda
+ * (comparacao tolerante a acentos/maiusculas/hifens) ao {@code mealSlot}
+ * pedido, caindo so para a primeira elegivel sem distincao se nenhuma bater
+ * certo — assim o pedido do cliente pesa mesmo quando a IA falha.
  */
 @Service
 public class AdHocRecipeService {
@@ -62,14 +79,34 @@ public class AdHocRecipeService {
     private static final Logger log = LoggerFactory.getLogger(AdHocRecipeService.class);
     private static final int MAX_ATTEMPTS = 2;
 
-    /** Mesmo racional de {@link AiMealPlanService#MEAL_PLAN_JSON_SCHEMA}, para uma unica receita. */
+    /** Mesmo racional de {@link AiMealPlanService}: uma receita composta a partir de ingredientes curados. */
     private static final String ADHOC_RECIPE_JSON_SCHEMA = """
         {
           "type": "object",
           "properties": {
-            "recipeId": {"type": "integer"}
+            "name": {"type": "string"},
+            "description": {"type": "string"},
+            "mealTag": {"type": "string"},
+            "prepMinutes": {"type": "integer"},
+            "ingredients": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ingredientId": {"type": "integer"},
+                  "quantity": {"type": "number"},
+                  "unit": {"type": "string"}
+                },
+                "required": ["ingredientId", "quantity", "unit"],
+                "additionalProperties": false
+              }
+            },
+            "steps": {
+              "type": "array",
+              "items": {"type": "string"}
+            }
           },
-          "required": ["recipeId"],
+          "required": ["name", "description", "mealTag", "prepMinutes", "ingredients", "steps"],
           "additionalProperties": false
         }
         """;
@@ -78,6 +115,7 @@ public class AdHocRecipeService {
     private final MealPlanEntryRepository mealPlanEntries;
     private final ClientProfileRepository clientProfiles;
     private final RecipeCatalogService recipeCatalogService;
+    private final IngredientCatalogService ingredientCatalogService;
     private final MealFeedbackService mealFeedbackService;
     private final RecipeService recipeService;
     private final RecipeSnapshotFactory recipeSnapshotFactory;
@@ -96,6 +134,7 @@ public class AdHocRecipeService {
         MealPlanEntryRepository mealPlanEntries,
         ClientProfileRepository clientProfiles,
         RecipeCatalogService recipeCatalogService,
+        IngredientCatalogService ingredientCatalogService,
         MealFeedbackService mealFeedbackService,
         RecipeService recipeService,
         RecipeSnapshotFactory recipeSnapshotFactory,
@@ -109,6 +148,7 @@ public class AdHocRecipeService {
         this.mealPlanEntries = mealPlanEntries;
         this.clientProfiles = clientProfiles;
         this.recipeCatalogService = recipeCatalogService;
+        this.ingredientCatalogService = ingredientCatalogService;
         this.mealFeedbackService = mealFeedbackService;
         this.recipeService = recipeService;
         this.recipeSnapshotFactory = recipeSnapshotFactory;
@@ -154,12 +194,13 @@ public class AdHocRecipeService {
             Set<Long> liked = mealFeedbackService.likedRecipeIds(userId);
             Set<Long> disliked = mealFeedbackService.dislikedRecipeIds(userId);
             List<Recipe> eligible = recipeCatalogService.eligibleFor(profile, liked, disliked);
+            List<Ingredient> eligibleIngredients = ingredientCatalogService.eligibleFor(profile);
 
             if (eligible.isEmpty()) {
                 throw new ServiceException(ErrorCode.LSA018_INSUFFICIENT_CATALOG);
             }
 
-            Recipe chosen = chooseRecipe(request, profile, eligible);
+            Recipe chosen = chooseRecipe(request, profile, eligible, eligibleIngredients);
             Recipe withImage = ensureImage(chosen);
             self.markReady(requestId, recipeSnapshotFactory.from(withImage));
         } catch (Exception ex) {
@@ -169,33 +210,135 @@ public class AdHocRecipeService {
     }
 
     /**
-     * Escolhe UMA receita do catalogo elegivel via IA (Structured Outputs),
-     * tendo em conta o objectivo/observacoes do pedido avulso. Se a IA nao
-     * responder de forma valida (esgota {@link #MAX_ATTEMPTS}) ou devolver um
-     * id fora do catalogo elegivel recebido, cai-se na primeira elegivel —
-     * nunca se falha o pedido inteiro por causa da IA.
+     * Compoe UMA receita nova via IA (Structured Outputs), tendo em conta a
+     * refeicao/objectivo/observacoes do pedido avulso. Se a IA nao responder
+     * de forma valida (esgota {@link #MAX_ATTEMPTS}) ou devolver ingrediente
+     * fora da paleta elegivel recebida, cai-se no fallback deterministico de
+     * {@link #fallbackRecipe} — nunca se falha o pedido inteiro por causa da
+     * IA.
      */
-    private Recipe chooseRecipe(AdHocRecipeRequest request, ClientProfile profile, List<Recipe> eligible) {
-        Set<Long> eligibleIds = eligible.stream().map(Recipe::id).collect(Collectors.toCollection(LinkedHashSet::new));
+    private Recipe chooseRecipe(
+        AdHocRecipeRequest request,
+        ClientProfile profile,
+        List<Recipe> eligible,
+        List<Ingredient> eligibleIngredients
+    ) {
+        Set<Long> eligibleIngredientIds = eligibleIngredients.stream()
+            .map(Ingredient::id)
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        if (eligibleIngredientIds.isEmpty()) {
+            log.warn("Pedido avulso {}: sem ingredientes elegiveis para compor, a usar fallback do catalogo", request.id());
+            return fallbackRecipe(eligible, request.mealSlot());
+        }
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
                 String answer = chatClient.prompt()
                     .system(systemPrompt())
-                    .user(userPrompt(request, profile, eligible))
+                    .user(userPrompt(request, profile, eligible, eligibleIngredients))
                     .options(adHocResponseOptions())
                     .call()
                     .content();
                 JsonNode parsed = objectMapper.readTree(answer);
-                long recipeId = parsed.path("recipeId").asLong(-1);
-                if (recipeId > 0 && eligibleIds.contains(recipeId)) {
-                    return eligible.stream().filter(r -> r.id().equals(recipeId)).findFirst().orElseThrow();
+                GeneratedRecipeDraft draft = parseGeneratedRecipe(parsed, eligibleIngredientIds);
+                if (draft != null) {
+                    Recipe generated = recipeService.createGenerated(
+                        request.userId(),
+                        draft.name(),
+                        draft.description(),
+                        draft.mealTag(),
+                        draft.prepMinutes(),
+                        draft.ingredients(),
+                        draft.steps()
+                    );
+                    log.info("Pedido avulso {}: IA compos recipeId={} na tentativa {}/{}",
+                        request.id(), generated.id(), attempt, MAX_ATTEMPTS);
+                    return generated;
                 }
+                log.warn("Pedido avulso {}: tentativa {}/{} devolveu composicao invalida ou ingrediente fora da paleta elegivel: {}",
+                    request.id(), attempt, MAX_ATTEMPTS, answer);
             } catch (Exception ex) {
-                log.warn("Tentativa {} de escolha de receita avulsa falhou: {}", attempt, ex.toString());
+                log.warn("Pedido avulso {}: tentativa {}/{} de composicao via IA falhou: {}",
+                    request.id(), attempt, MAX_ATTEMPTS, ex.toString(), ex);
             }
         }
-        return eligible.get(0);
+
+        Recipe fallback = fallbackRecipe(eligible, request.mealSlot());
+        log.warn("Pedido avulso {}: IA esgotou {} tentativas, a usar fallback deterministico -- recipeId={} "
+                + "(mealSlot pedido={}, mealTag da receita escolhida={})",
+            request.id(), MAX_ATTEMPTS, fallback.id(), request.mealSlot(), fallback.mealTag());
+        return fallback;
+    }
+
+    private GeneratedRecipeDraft parseGeneratedRecipe(JsonNode parsed, Set<Long> eligibleIngredientIds) {
+        String name = text(parsed, "name");
+        String mealTag = text(parsed, "mealTag");
+        JsonNode ingredientsNode = parsed == null ? null : parsed.path("ingredients");
+        JsonNode stepsNode = parsed == null ? null : parsed.path("steps");
+        if (isBlank(name) || isBlank(mealTag) || ingredientsNode == null || !ingredientsNode.isArray()
+            || stepsNode == null || !stepsNode.isArray()) {
+            return null;
+        }
+
+        List<RecipeIngredientRequest> ingredients = new ArrayList<>();
+        for (JsonNode line : ingredientsNode) {
+            long ingredientId = line.path("ingredientId").asLong(-1);
+            BigDecimal quantity = line.path("quantity").isNumber() ? line.path("quantity").decimalValue() : null;
+            String unit = text(line, "unit");
+            if (ingredientId <= 0 || !eligibleIngredientIds.contains(ingredientId)
+                || quantity == null || quantity.signum() <= 0 || isBlank(unit)) {
+                return null;
+            }
+            ingredients.add(new RecipeIngredientRequest(ingredientId, quantity, unit.trim()));
+        }
+
+        List<String> steps = new ArrayList<>();
+        for (JsonNode step : stepsNode) {
+            if (!step.isTextual() || step.asText().isBlank()) {
+                return null;
+            }
+            steps.add(step.asText().trim());
+        }
+
+        if (ingredients.isEmpty() || steps.isEmpty()) {
+            return null;
+        }
+        return new GeneratedRecipeDraft(
+            name.trim(),
+            text(parsed, "description"),
+            mealTag.trim(),
+            parsed.path("prepMinutes").isInt() ? Math.max(0, parsed.path("prepMinutes").asInt()) : 0,
+            ingredients,
+            steps
+        );
+    }
+
+    /**
+     * Fallback determinístico quando a IA falha: prefere a primeira receita
+     * elegível cujo {@code mealTag} corresponda ao {@code mealSlot} pedido
+     * (comparação tolerante a acentos/maiúsculas/hífens/underscores — ver
+     * {@link #normalizeForMealSlotMatch}), para que o pedido do cliente
+     * continue a pesar mesmo sem IA. Cai para a primeira elegível sem
+     * distinção se nenhuma bater certo com o {@code mealSlot}.
+     */
+    private Recipe fallbackRecipe(List<Recipe> eligible, MealSlot mealSlot) {
+        return eligible.stream()
+            .filter(recipe -> matchesMealSlot(recipe, mealSlot))
+            .findFirst()
+            .orElseGet(() -> eligible.get(0));
+    }
+
+    private boolean matchesMealSlot(Recipe recipe, MealSlot mealSlot) {
+        if (mealSlot == null || recipe.mealTag() == null) {
+            return false;
+        }
+        return normalizeForMealSlotMatch(recipe.mealTag()).equals(normalizeForMealSlotMatch(mealSlot.name()));
+    }
+
+    private String normalizeForMealSlotMatch(String value) {
+        String withoutAccents = Normalizer.normalize(value, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+        return withoutAccents.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
     private OpenAiChatOptions adHocResponseOptions() {
@@ -213,32 +356,61 @@ public class AdHocRecipeService {
 
     private String systemPrompt() {
         return """
-            Es um chef assistente que sugere UMA receita para um cliente em Mocambique.
-            So podes escolher entre as receitas do catalogo elegivel fornecido -- ja registadas
-            e aprovadas pelo admin -- nunca inventes uma receita nova nem um id fora dessa lista.
-            Escolhe a que melhor corresponde ao objectivo, a refeicao pedida e as observacoes que
-            o cliente escreveu no formulario.
+            Es um chef assistente que compoe UMA receita nova para um cliente em Mocambique.
+            Usa apenas os ingredientId da paleta de ingredientes elegiveis recebida; nunca inventes
+            ingrediente, nutricao, macros nem ingredientId fora dessa lista. As receitas elegiveis
+            recebidas sao so inspiracao de estilo e tags, nao sao para escolher por id.
+            A receita deve corresponder ao objectivo, a refeicao pedida e as observacoes do cliente.
             Responde APENAS com JSON, sem texto a volta, no formato:
-            {"recipeId": 12}
+            {"name":"...","description":"...","mealTag":"almoco","prepMinutes":20,
+             "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],
+             "steps":["...","..."]}
             """;
     }
 
-    private String userPrompt(AdHocRecipeRequest request, ClientProfile profile, List<Recipe> eligible) {
+    private String userPrompt(
+        AdHocRecipeRequest request,
+        ClientProfile profile,
+        List<Recipe> eligible,
+        List<Ingredient> eligibleIngredients
+    ) {
         return """
             Refeicao pedida: %s.
             Objectivo do pedido: %s.
             Objectivo geral do perfil: %s.
             Observacoes do cliente: %s.
 
-            Receitas elegiveis:
+            Ingredientes elegiveis para compor (usa apenas estes ids):
+            %s
+
+            Receitas elegiveis apenas como inspiracao de estilo:
             %s
             """.formatted(
                 request.mealSlot(),
                 request.goal() == null ? "nao definido" : request.goal(),
                 profile == null || profile.goal() == null ? "nao definido" : profile.goal(),
                 request.note() == null || request.note().isBlank() ? "nenhuma" : request.note(),
+                ingredientPrompt(eligibleIngredients),
                 recipePrompt(eligible)
             );
+    }
+
+    private String ingredientPrompt(List<Ingredient> eligibleIngredients) {
+        StringBuilder builder = new StringBuilder();
+        for (Ingredient ingredient : eligibleIngredients) {
+            builder
+                .append("- id=").append(ingredient.id())
+                .append("; nome=").append(ingredient.name())
+                .append("; categoria=").append(ingredient.category())
+                .append("; unidadeBase=").append(ingredient.baseUnit())
+                .append("; kcal100g=").append(ingredient.kcalPer100g())
+                .append("; proteina100g=").append(ingredient.proteinPer100g())
+                .append("; carbs100g=").append(ingredient.carbsPer100g())
+                .append("; gordura100g=").append(ingredient.fatPer100g())
+                .append("; fibra100g=").append(ingredient.fiberPer100g())
+                .append('\n');
+        }
+        return builder.toString();
     }
 
     private String recipePrompt(List<Recipe> eligible) {
@@ -267,7 +439,7 @@ public class AdHocRecipeService {
         try {
             return recipeImageService.ensureGenerated(recipe.id());
         } catch (Exception ex) {
-            log.warn("Imagem da receita {} nao foi gerada para o pedido avulso: {}", recipe.id(), ex.toString());
+            log.warn("Imagem da receita {} nao foi gerada para o pedido avulso: {}", recipe.id(), ex.toString(), ex);
             return recipe;
         }
     }
@@ -301,10 +473,9 @@ public class AdHocRecipeService {
     /**
      * {@code POST /me/meal-plans/entries/{id}/replace} — "guardar num dia":
      * substitui a receita de uma entrada do plano activo pela receita avulsa
-     * escolhida pelo cliente. So aceita receitas {@code PUBLISHED} do
-     * catalogo (tratada como {@code LSA005_NOT_FOUND} se nao for — o id vem
-     * directamente do pedido, ao contrario do swap/geracao que so trabalham
-     * sobre o catalogo ja pre-filtrado).
+     * escolhida pelo cliente. Aceita receitas {@code PUBLISHED} do catalogo
+     * e receitas {@code AI_GENERATED} quando foram compostas para este mesmo
+     * utilizador; qualquer outro estado/dono e tratado como {@code LSA005}.
      */
     @Transactional
     public MealPlanEntryResponse replaceEntry(Long entryId, Long recipeId, CurrentUser actor) {
@@ -313,12 +484,36 @@ public class AdHocRecipeService {
             .orElseThrow(() -> new ServiceException(ErrorCode.LSA005_NOT_FOUND));
 
         Recipe recipe = recipeService.get(recipeId);
-        if (recipe.status() != RecipeStatus.PUBLISHED) {
+        if (!canUseForReplace(recipe, actor.id())) {
             throw new ServiceException(ErrorCode.LSA005_NOT_FOUND);
         }
 
         entry.applySwap(recipe.id(), recipeSnapshotFactory.from(recipe));
         audit.record(actor, "meal_plan_entry.replaced", "MealPlanEntry", entry.id());
         return MealPlanEntryResponse.from(entry);
+    }
+
+    private boolean canUseForReplace(Recipe recipe, Long userId) {
+        return recipe.status() == RecipeStatus.PUBLISHED
+            || (recipe.status() == RecipeStatus.AI_GENERATED && userId.equals(recipe.generatedForUserId()));
+    }
+
+    private String text(JsonNode node, String field) {
+        JsonNode value = node == null ? null : node.path(field);
+        return value != null && value.isTextual() ? value.asText() : null;
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private record GeneratedRecipeDraft(
+        String name,
+        String description,
+        String mealTag,
+        Integer prepMinutes,
+        List<RecipeIngredientRequest> ingredients,
+        List<String> steps
+    ) {
     }
 }

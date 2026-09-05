@@ -407,6 +407,9 @@ export const handlers = [
   http.patch("*/api/v1/admin/recipes/:id/status", async ({ params, request }) => {
     const id = Number(params.id);
     const body = (await request.json()) as SetRecipeStatusRequest;
+    if (body.status === "AI_GENERATED") {
+      return fail("LSA001_VALIDATION", "Estado inválido para publicação manual.", 400);
+    }
     return respond(setAdminRecipeStatus(id, body.status));
   }),
 

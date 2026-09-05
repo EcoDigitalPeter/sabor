@@ -30,7 +30,7 @@
   pointer-events: none;
 }
 
-.searchInput {
+.searchWrapper .searchInput {
   padding-left: 42px;
 }
 

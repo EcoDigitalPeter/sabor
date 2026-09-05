@@ -2,5 +2,6 @@ package com.ottimizo.catalog;
 
 public enum RecipeStatus {
     DRAFT,
-    PUBLISHED
+    PUBLISHED,
+    AI_GENERATED
 }

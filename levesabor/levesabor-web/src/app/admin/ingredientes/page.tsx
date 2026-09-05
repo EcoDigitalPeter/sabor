@@ -79,6 +79,11 @@ export default function IngredientesPage() {
     { key: "baseUnit", header: "Unidade" },
     { key: "kcalPer100g", header: "Kcal/100g", align: "right", sortable: true },
     {
+      key: "containsGluten",
+      header: "Glúten",
+      render: (row) => (row.containsGluten ? "Sim" : "Não"),
+    },
+    {
       key: "referencePriceMt",
       header: "Preço ref.",
       align: "right",

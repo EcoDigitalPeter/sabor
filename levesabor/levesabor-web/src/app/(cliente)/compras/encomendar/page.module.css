@@ -46,6 +46,14 @@
   gap: 10px;
 }
 
+/* FE-Y10 · mini-formulário inline quando o cliente ainda não definiu a "Zona para compras"
+   (mesmo dado editável em perfil/page.tsx) — evita mandá-lo para outro ecrã a meio do wizard. */
+.zoneForm {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 /* ---------- Passo 2: rever itens ---------- */
 
 .itemList {

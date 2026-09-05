@@ -4,10 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.ottimizo.catalog.Ingredient;
+import com.ottimizo.catalog.IngredientCatalogService;
 import com.ottimizo.catalog.MealFeedbackService;
 import com.ottimizo.catalog.Recipe;
 import com.ottimizo.catalog.RecipeCatalogService;
 import com.ottimizo.catalog.RecipeImageService;
+import com.ottimizo.catalog.RecipeIngredientRequest;
+import com.ottimizo.catalog.RecipeService;
 import com.ottimizo.catalog.RecipeSnapshotFactory;
 import com.ottimizo.common.audit.AuditService;
 import com.ottimizo.common.error.ErrorCode;
@@ -17,11 +21,13 @@ import com.ottimizo.profile.ClientProfile;
 import com.ottimizo.profile.ClientProfileRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.format.TextStyle;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -55,26 +61,38 @@ import org.springframework.transaction.annotation.Transactional;
  * plano, em {@link #generateAsync}.
  *
  * <p><b>Anti-alucinacao (mesmo principio de {@code StoreRankingService}):</b>
- * a IA nunca ve o catalogo inteiro nem inventa receitas — so recebe os
- * {@code recipeId} ja filtrados por {@link RecipeCatalogService#eligibleFor}
- * (BE-C02, que ja aplica os filtros duros de saude/alergia) e so pode
- * escolher entre esses ids. Qualquer {@code recipeId} devolvido pela IA que
- * nao esteja nesse conjunto e descartado e substituido por um id do catalogo
- * elegivel (rotacao deterministica) em {@link #normalizeAssignment} — nunca
- * confiamos cegamente na resposta da IA para decidir "que receita existe".
+ * a IA nunca ve o catalogo inteiro nem inventa ingredientes/macros. Primeiro
+ * tenta compor um pool semanal pequeno de receitas novas usando ids vindos de
+ * {@link IngredientCatalogService}; essas receitas sao gravadas como
+ * {@code AI_GENERATED} e so depois distribuidas pelo plano. Se a composicao
+ * falhar, cai-se para o comportamento de seguranca: receitas {@code PUBLISHED}
+ * ja filtradas por {@link RecipeCatalogService#eligibleFor}.
  *
- * <p><b>Retries vs. normalizacao — duas coisas diferentes:</b>
- * <ul>
- *   <li>Se a IA nao responder de todo, responder algo iliegivel, ou a
- *       resposta nao tiver a forma minima esperada ({@code days: [...]}),
- *       tenta-se de novo (ate {@link #MAX_ATTEMPTS} tentativas); esgotadas
- *       as tentativas sem uma resposta estruturalmente valida, lanca-se
- *       {@link ErrorCode#LSA013_AI_UNAVAILABLE} — nao ha geracao parcial.</li>
- *   <li>Se a resposta e estruturalmente valida mas contem um
- *       {@code recipeId} individual invalido/alucinado para um dia+refeicao,
- *       NAO se repete a chamada inteira — esse slot e apenas preenchido por
- *       {@link #normalizeAssignment} com uma receita elegivel real.</li>
- * </ul>
+ * <p><b>Tres niveis de fallback — o plano so falha se o catalogo do admin
+ * estiver vazio ({@link ErrorCode#LSA018_INSUFFICIENT_CATALOG}):</b>
+ * <ol>
+ *   <li>{@link #requestWeeklyPoolFromAi} tenta compor o pool semanal novo
+ *       (ate {@link #MAX_ATTEMPTS} tentativas). Falhar aqui NAO lanca
+ *       excepcao — devolve pool vazio.</li>
+ *   <li>Pool vazio faz {@link #requestAssignmentFromAiOrFallback} tentar a
+ *       via antiga: IA escolhe {@code recipeId} do catalogo {@code PUBLISHED}
+ *       (tambem ate {@link #MAX_ATTEMPTS} tentativas, {@link #requestAssignmentFromAi}).
+ *       Historicamente esgotar as tentativas aqui lancava
+ *       {@link ErrorCode#LSA013_AI_UNAVAILABLE} e falhava a geracao inteira
+ *       ("nao ha geracao parcial") — isso mudou com a composicao de receitas
+ *       novas: {@link #requestAssignmentFromAiOrFallback} apanha esse erro e
+ *       segue para o nivel seguinte em vez de propagar.</li>
+ *   <li>Esgotados os dois niveis de IA, distribuicao puramente
+ *       deterministica sobre o catalogo elegivel (rotacao por {@code mealTag},
+ *       {@link #normalizeAssignment} chamado com um plano vazio) — mesmo
+ *       mecanismo que ja preenche slots individuais alucinados, aqui aplicado
+ *       ao plano inteiro.</li>
+ * </ol>
+ * Nota a parte: se a resposta da via antiga (nivel 2) e estruturalmente
+ * valida mas contem um {@code recipeId} individual invalido/alucinado para um
+ * dia+refeicao, NAO se repete a chamada inteira — esse slot e apenas
+ * preenchido por {@link #normalizeAssignment} com uma receita elegivel real
+ * (mesma logica de rotacao do nivel 3, so que so' para esse slot).
  *
  * <p><b>Decisao de scope (sem formula de meta calorica no plano funcional):</b>
  * {@code targetKcal} de cada dia usa o proprio total do dia gerado como
@@ -141,13 +159,56 @@ public class AiMealPlanService {
         }
         """;
 
+    private static final String WEEKLY_RECIPE_POOL_JSON_SCHEMA = """
+        {
+          "type": "object",
+          "properties": {
+            "recipes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {"type": "string"},
+                  "description": {"type": "string"},
+                  "mealTag": {"type": "string"},
+                  "prepMinutes": {"type": "integer"},
+                  "ingredients": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "ingredientId": {"type": "integer"},
+                        "quantity": {"type": "number"},
+                        "unit": {"type": "string"}
+                      },
+                      "required": ["ingredientId", "quantity", "unit"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "steps": {
+                    "type": "array",
+                    "items": {"type": "string"}
+                  }
+                },
+                "required": ["name", "description", "mealTag", "prepMinutes", "ingredients", "steps"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["recipes"],
+          "additionalProperties": false
+        }
+        """;
+
     private final MealGenerationRepository mealGenerations;
     private final MealPlanRepository mealPlans;
     private final MealPlanDayRepository mealPlanDays;
     private final MealPlanEntryRepository mealPlanEntries;
     private final ClientProfileRepository clientProfiles;
     private final RecipeCatalogService recipeCatalogService;
+    private final IngredientCatalogService ingredientCatalogService;
     private final MealFeedbackService mealFeedbackService;
+    private final RecipeService recipeService;
     private final RecipeSnapshotFactory recipeSnapshotFactory;
     private final RecipeImageService recipeImageService;
     private final AuditService audit;
@@ -173,7 +234,9 @@ public class AiMealPlanService {
         MealPlanEntryRepository mealPlanEntries,
         ClientProfileRepository clientProfiles,
         RecipeCatalogService recipeCatalogService,
+        IngredientCatalogService ingredientCatalogService,
         MealFeedbackService mealFeedbackService,
+        RecipeService recipeService,
         RecipeSnapshotFactory recipeSnapshotFactory,
         RecipeImageService recipeImageService,
         AuditService audit,
@@ -187,7 +250,9 @@ public class AiMealPlanService {
         this.mealPlanEntries = mealPlanEntries;
         this.clientProfiles = clientProfiles;
         this.recipeCatalogService = recipeCatalogService;
+        this.ingredientCatalogService = ingredientCatalogService;
         this.mealFeedbackService = mealFeedbackService;
+        this.recipeService = recipeService;
         this.recipeSnapshotFactory = recipeSnapshotFactory;
         this.recipeImageService = recipeImageService;
         this.audit = audit;
@@ -267,6 +332,7 @@ public class AiMealPlanService {
             Set<Long> liked = mealFeedbackService.likedRecipeIds(userId);
             Set<Long> disliked = mealFeedbackService.dislikedRecipeIds(userId);
             List<Recipe> eligible = recipeCatalogService.eligibleFor(profile, liked, disliked);
+            List<Ingredient> eligibleIngredients = ingredientCatalogService.eligibleFor(profile);
 
             if (eligible.isEmpty()) {
                 throw new ServiceException(ErrorCode.LSA018_INSUFFICIENT_CATALOG);
@@ -277,9 +343,13 @@ public class AiMealPlanService {
             int monthLength = YearMonth.now().lengthOfMonth();
             int days = Math.min(WEEK_SIZE, monthLength);
 
-            Map<Integer, Map<MealSlot, Long>> assignment = requestAssignmentFromAi(profile, eligible, days, slots);
+            List<Recipe> pool = requestWeeklyPoolFromAi(userId, profile, eligible, eligibleIngredients, slots);
+            List<Recipe> recipesForPlan = pool.isEmpty() ? eligible : pool;
+            Map<Integer, Map<MealSlot, Long>> assignment = pool.isEmpty()
+                ? requestAssignmentFromAiOrFallback(profile, eligible, days, slots)
+                : normalizeAssignment(emptyAiPlan(), recipesForPlan.stream().map(Recipe::id).collect(Collectors.toSet()), recipesForPlan, days, slots);
 
-            Map<Long, Recipe> eligibleById = eligible.stream()
+            Map<Long, Recipe> eligibleById = recipesForPlan.stream()
                 .collect(Collectors.toMap(Recipe::id, r -> r, (a, b) -> a, LinkedHashMap::new));
 
             Long planId = self.persistPlan(userId, buildProfileSnapshot(profile), monthStart, days, slots, assignment, eligibleById);
@@ -421,13 +491,18 @@ public class AiMealPlanService {
             Set<Long> liked = mealFeedbackService.likedRecipeIds(userId);
             Set<Long> disliked = mealFeedbackService.dislikedRecipeIds(userId);
             List<Recipe> eligible = recipeCatalogService.eligibleFor(profile, liked, disliked);
+            List<Ingredient> eligibleIngredients = ingredientCatalogService.eligibleFor(profile);
             if (eligible.isEmpty()) {
                 throw new ServiceException(ErrorCode.LSA018_INSUFFICIENT_CATALOG);
             }
 
             List<MealSlot> slots = slotsFor(profile);
-            Map<Integer, Map<MealSlot, Long>> assignment = requestAssignmentFromAi(profile, eligible, batchSize, slots);
-            Map<Long, Recipe> eligibleById = eligible.stream()
+            List<Recipe> pool = requestWeeklyPoolFromAi(userId, profile, eligible, eligibleIngredients, slots);
+            List<Recipe> recipesForPlan = pool.isEmpty() ? eligible : pool;
+            Map<Integer, Map<MealSlot, Long>> assignment = pool.isEmpty()
+                ? requestAssignmentFromAiOrFallback(profile, eligible, batchSize, slots)
+                : normalizeAssignment(emptyAiPlan(), recipesForPlan.stream().map(Recipe::id).collect(Collectors.toSet()), recipesForPlan, batchSize, slots);
+            Map<Long, Recipe> eligibleById = recipesForPlan.stream()
                 .collect(Collectors.toMap(Recipe::id, r -> r, (a, b) -> a, LinkedHashMap::new));
 
             self.appendWeek(plan.id(), plan.daysGenerated(), batchSize, slots, assignment, eligibleById);
@@ -565,9 +640,10 @@ public class AiMealPlanService {
                 Recipe withImage = recipeImageService.ensureGenerated(recipeId);
                 if (withImage != null) {
                     result.put(recipeId, withImage);
+                    log.info("Imagem da receita {} gerada com sucesso durante o plano: {}", recipeId, withImage.imageUrl());
                 }
             } catch (Exception ex) {
-                log.warn("Imagem da receita {} nao foi gerada durante o plano: {}", recipeId, ex.toString());
+                log.warn("Imagem da receita {} nao foi gerada durante o plano: {}", recipeId, ex.toString(), ex);
             }
         }
 
@@ -575,6 +651,74 @@ public class AiMealPlanService {
     }
 
     // ---- IA -------------------------------------------------------------
+
+    private List<Recipe> requestWeeklyPoolFromAi(
+        Long userId,
+        ClientProfile profile,
+        List<Recipe> styleReferences,
+        List<Ingredient> eligibleIngredients,
+        List<MealSlot> slots
+    ) {
+        Set<Long> eligibleIngredientIds = eligibleIngredients.stream()
+            .map(Ingredient::id)
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (eligibleIngredientIds.isEmpty()) {
+            log.warn("Geracao de plano: sem ingredientes elegiveis para compor pool semanal, a usar catalogo publicado");
+            return List.of();
+        }
+
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                String answer = chatClient.prompt()
+                    .system(weeklyPoolSystemPrompt())
+                    .user(weeklyPoolUserPrompt(profile, styleReferences, eligibleIngredients, slots))
+                    .options(weeklyPoolResponseOptions())
+                    .call()
+                    .content();
+                JsonNode parsed = objectMapper.readTree(answer);
+                List<GeneratedRecipeDraft> drafts = parseGeneratedPool(parsed, eligibleIngredientIds);
+                if (!drafts.isEmpty()) {
+                    List<Recipe> generated = drafts.stream()
+                        .map(draft -> recipeService.createGenerated(
+                            userId,
+                            draft.name(),
+                            draft.description(),
+                            draft.mealTag(),
+                            draft.prepMinutes(),
+                            draft.ingredients(),
+                            draft.steps()
+                        ))
+                        .toList();
+                    log.info("Geracao de plano: IA compos pool semanal com {} receitas na tentativa {}/{}",
+                        generated.size(), attempt, MAX_ATTEMPTS);
+                    return generated;
+                }
+                log.warn("Geracao de plano: tentativa {}/{} devolveu pool invalido ou ingredientes fora da paleta: {}",
+                    attempt, MAX_ATTEMPTS, answer);
+            } catch (Exception ex) {
+                log.warn("Geracao de plano: tentativa {}/{} de composicao do pool semanal falhou: {}",
+                    attempt, MAX_ATTEMPTS, ex.toString(), ex);
+            }
+        }
+
+        log.warn("Geracao de plano: pool semanal nao foi composto, a usar fallback do catalogo publicado");
+        return List.of();
+    }
+
+    private Map<Integer, Map<MealSlot, Long>> requestAssignmentFromAiOrFallback(
+        ClientProfile profile, List<Recipe> eligible, int days, List<MealSlot> slots
+    ) {
+        try {
+            return requestAssignmentFromAi(profile, eligible, days, slots);
+        } catch (ServiceException ex) {
+            if (ex.code() != ErrorCode.LSA013_AI_UNAVAILABLE) {
+                throw ex;
+            }
+            log.warn("Geracao de plano: IA tambem falhou na escolha por catalogo, a distribuir fallback deterministico");
+            Set<Long> eligibleIds = eligible.stream().map(Recipe::id).collect(Collectors.toCollection(LinkedHashSet::new));
+            return normalizeAssignment(emptyAiPlan(), eligibleIds, eligible, days, slots);
+        }
+    }
 
     private Map<Integer, Map<MealSlot, Long>> requestAssignmentFromAi(
         ClientProfile profile, List<Recipe> eligible, int days, List<MealSlot> slots
@@ -593,13 +737,18 @@ public class AiMealPlanService {
                 JsonNode parsed = objectMapper.readTree(answer);
                 if (isStructurallyValid(parsed)) {
                     aiPlan = parsed;
+                    log.info("Geracao de plano: IA respondeu com sucesso na tentativa {}/{}", attempt, MAX_ATTEMPTS);
+                } else {
+                    log.warn("Geracao de plano: tentativa {}/{} devolveu resposta estruturalmente invalida: {}",
+                        attempt, MAX_ATTEMPTS, answer);
                 }
             } catch (Exception ex) {
-                log.warn("Tentativa {} de geracao de plano falhou: {}", attempt, ex.toString());
+                log.warn("Geracao de plano: tentativa {}/{} falhou: {}", attempt, MAX_ATTEMPTS, ex.toString(), ex);
             }
         }
 
         if (aiPlan == null) {
+            log.warn("Geracao de plano: IA esgotou {} tentativas sem resposta valida, geracao falha", MAX_ATTEMPTS);
             throw new ServiceException(ErrorCode.LSA013_AI_UNAVAILABLE);
         }
 
@@ -619,15 +768,96 @@ public class AiMealPlanService {
             .build();
     }
 
+    private OpenAiChatOptions weeklyPoolResponseOptions() {
+        return OpenAiChatOptions.builder()
+            .responseFormat(ResponseFormat.builder()
+                .type(ResponseFormat.Type.JSON_SCHEMA)
+                .jsonSchema(ResponseFormat.JsonSchema.builder()
+                    .name("weekly_recipe_pool")
+                    .schema(WEEKLY_RECIPE_POOL_JSON_SCHEMA)
+                    .strict(true)
+                    .build())
+                .build())
+            .build();
+    }
+
     private boolean isStructurallyValid(JsonNode parsed) {
         return parsed != null && parsed.path("days").isArray();
+    }
+
+    private ObjectNode emptyAiPlan() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.putArray("days");
+        return node;
+    }
+
+    private List<GeneratedRecipeDraft> parseGeneratedPool(JsonNode parsed, Set<Long> eligibleIngredientIds) {
+        JsonNode recipesNode = parsed == null ? null : parsed.path("recipes");
+        if (recipesNode == null || !recipesNode.isArray()) {
+            return List.of();
+        }
+        List<GeneratedRecipeDraft> drafts = new ArrayList<>();
+        for (JsonNode recipeNode : recipesNode) {
+            GeneratedRecipeDraft draft = parseGeneratedRecipe(recipeNode, eligibleIngredientIds);
+            if (draft != null) {
+                drafts.add(draft);
+            }
+        }
+        return drafts;
+    }
+
+    private GeneratedRecipeDraft parseGeneratedRecipe(JsonNode parsed, Set<Long> eligibleIngredientIds) {
+        String name = text(parsed, "name");
+        String mealTag = text(parsed, "mealTag");
+        JsonNode ingredientsNode = parsed == null ? null : parsed.path("ingredients");
+        JsonNode stepsNode = parsed == null ? null : parsed.path("steps");
+        if (isBlank(name) || isBlank(mealTag) || ingredientsNode == null || !ingredientsNode.isArray()
+            || stepsNode == null || !stepsNode.isArray()) {
+            return null;
+        }
+
+        List<RecipeIngredientRequest> ingredients = new ArrayList<>();
+        for (JsonNode line : ingredientsNode) {
+            long ingredientId = line.path("ingredientId").asLong(-1);
+            BigDecimal quantity = line.path("quantity").isNumber() ? line.path("quantity").decimalValue() : null;
+            String unit = text(line, "unit");
+            if (ingredientId <= 0 || !eligibleIngredientIds.contains(ingredientId)
+                || quantity == null || quantity.signum() <= 0 || isBlank(unit)) {
+                return null;
+            }
+            ingredients.add(new RecipeIngredientRequest(ingredientId, quantity, unit.trim()));
+        }
+
+        List<String> steps = new ArrayList<>();
+        for (JsonNode step : stepsNode) {
+            if (!step.isTextual() || step.asText().isBlank()) {
+                return null;
+            }
+            steps.add(step.asText().trim());
+        }
+
+        if (ingredients.isEmpty() || steps.isEmpty()) {
+            return null;
+        }
+        return new GeneratedRecipeDraft(
+            name.trim(),
+            text(parsed, "description"),
+            mealTag.trim(),
+            parsed.path("prepMinutes").isInt() ? Math.max(0, parsed.path("prepMinutes").asInt()) : 0,
+            ingredients,
+            steps
+        );
     }
 
     /**
      * Constroi, para cada dia x refeicao, o {@code recipeId} final: o
      * escolhido pela IA se for um id real do catalogo elegivel recebido,
-     * senao um id de fallback determinístico (rotacao pelo catalogo
-     * elegivel) — nunca um id inventado pela IA, nunca um slot vazio.
+     * senao um id de fallback determinístico — nunca um id inventado pela
+     * IA, nunca um slot vazio. O fallback prefere uma receita cujo
+     * {@code mealTag} corresponda ao {@code MealSlot} desse slot especifico
+     * (rotacao so' dentro desse subconjunto, ver {@link #matchesMealSlot}); so
+     * recorre a rotacao pelo catalogo elegivel inteiro se nenhuma receita
+     * tiver {@code mealTag} compativel com o slot.
      */
     private Map<Integer, Map<MealSlot, Long>> normalizeAssignment(
         JsonNode aiPlan, Set<Long> eligibleIds, List<Recipe> eligible, int days, List<MealSlot> slots
@@ -655,23 +885,47 @@ public class AiMealPlanService {
             }
         }
 
-        Map<Integer, Map<MealSlot, Long>> result = new LinkedHashMap<>();
+        Map<MealSlot, List<Recipe>> matchingBySlot = slots.stream()
+            .collect(Collectors.toMap(
+                slot -> slot,
+                slot -> eligible.stream().filter(recipe -> matchesMealSlot(recipe, slot)).toList()
+            ));
+        Map<MealSlot, Integer> matchCursor = new HashMap<>();
         int fallbackCursor = 0;
+
+        Map<Integer, Map<MealSlot, Long>> result = new LinkedHashMap<>();
         for (int day = 1; day <= days; day++) {
             Map<MealSlot, Long> daySlots = new LinkedHashMap<>();
             Map<String, Long> aiDay = aiByDay.getOrDefault(day, Map.of());
             for (MealSlot slot : slots) {
                 Long recipeId = aiDay.get(slot.name());
                 if (recipeId == null) {
-                    Recipe fallback = eligible.get(fallbackCursor % eligible.size());
-                    fallbackCursor++;
-                    recipeId = fallback.id();
+                    List<Recipe> matches = matchingBySlot.getOrDefault(slot, List.of());
+                    if (!matches.isEmpty()) {
+                        int cursor = matchCursor.merge(slot, 1, Integer::sum) - 1;
+                        recipeId = matches.get(cursor % matches.size()).id();
+                    } else {
+                        recipeId = eligible.get(fallbackCursor % eligible.size()).id();
+                        fallbackCursor++;
+                    }
                 }
                 daySlots.put(slot, recipeId);
             }
             result.put(day, daySlots);
         }
         return result;
+    }
+
+    private boolean matchesMealSlot(Recipe recipe, MealSlot mealSlot) {
+        if (mealSlot == null || recipe.mealTag() == null) {
+            return false;
+        }
+        return normalizeForMealSlotMatch(recipe.mealTag()).equals(normalizeForMealSlotMatch(mealSlot.name()));
+    }
+
+    private String normalizeForMealSlotMatch(String value) {
+        String withoutAccents = Normalizer.normalize(value, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+        return withoutAccents.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
     private String systemPrompt() {
@@ -685,6 +939,20 @@ public class AiMealPlanService {
             Varia as escolhas ao longo do mes sempre que possivel; repetir e aceitavel se o catalogo for pequeno.
             Responde APENAS com JSON, sem texto a volta, no formato:
             {"days":[{"day":1,"meals":[{"mealSlot":"PEQUENO_ALMOCO","recipeId":12}]}]}
+            """;
+    }
+
+    private String weeklyPoolSystemPrompt() {
+        return """
+            Es um chef planeador que compoe um pool semanal pequeno de receitas novas para Mocambique.
+            Cria 6 a 8 receitas no total, cobrindo as refeicoes pedidas sempre que possivel.
+            Usa apenas os ingredientId da paleta de ingredientes elegiveis recebida; nunca inventes
+            ingrediente, nutricao, macros nem ingredientId fora dessa lista. As receitas elegiveis
+            recebidas sao apenas inspiracao de estilo e tags, nao sao para escolher por id.
+            Responde APENAS com JSON, sem texto a volta, no formato:
+            {"recipes":[{"name":"...","description":"...","mealTag":"almoco","prepMinutes":20,
+              "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],
+              "steps":["...","..."]}]}
             """;
     }
 
@@ -702,6 +970,48 @@ public class AiMealPlanService {
                 slots.stream().map(Enum::name).collect(Collectors.joining(", ")),
                 recipePrompt(eligible)
             );
+    }
+
+    private String weeklyPoolUserPrompt(
+        ClientProfile profile,
+        List<Recipe> styleReferences,
+        List<Ingredient> eligibleIngredients,
+        List<MealSlot> slots
+    ) {
+        return """
+            Perfil do cliente: objectivo=%s, refeicoes por dia=%d.
+            Slots que o pool deve cobrir: %s.
+
+            Ingredientes elegiveis para compor (usa apenas estes ids):
+            %s
+
+            Receitas elegiveis apenas como inspiracao de estilo:
+            %s
+            """.formatted(
+                profile == null || profile.goal() == null ? "nao definido" : profile.goal(),
+                slots.size(),
+                slots.stream().map(Enum::name).collect(Collectors.joining(", ")),
+                ingredientPrompt(eligibleIngredients),
+                recipePrompt(styleReferences)
+            );
+    }
+
+    private String ingredientPrompt(List<Ingredient> eligibleIngredients) {
+        StringBuilder builder = new StringBuilder();
+        for (Ingredient ingredient : eligibleIngredients) {
+            builder
+                .append("- id=").append(ingredient.id())
+                .append("; nome=").append(ingredient.name())
+                .append("; categoria=").append(ingredient.category())
+                .append("; unidadeBase=").append(ingredient.baseUnit())
+                .append("; kcal100g=").append(ingredient.kcalPer100g())
+                .append("; proteina100g=").append(ingredient.proteinPer100g())
+                .append("; carbs100g=").append(ingredient.carbsPer100g())
+                .append("; gordura100g=").append(ingredient.fatPer100g())
+                .append("; fibra100g=").append(ingredient.fiberPer100g())
+                .append('\n');
+        }
+        return builder.toString();
     }
 
     private String recipePrompt(List<Recipe> eligible) {
@@ -798,6 +1108,25 @@ public class AiMealPlanService {
         return value == null ? 0 : value;
     }
 
+    private String text(JsonNode node, String field) {
+        JsonNode value = node == null ? null : node.path(field);
+        return value != null && value.isTextual() ? value.asText() : null;
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
     private record DayMacros(BigDecimal totalKcal, Integer proteinPct, Integer carbsPct, Integer fatPct, Integer fiberPct) {
+    }
+
+    private record GeneratedRecipeDraft(
+        String name,
+        String description,
+        String mealTag,
+        Integer prepMinutes,
+        List<RecipeIngredientRequest> ingredients,
+        List<String> steps
+    ) {
     }
 }

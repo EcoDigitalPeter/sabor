@@ -84,6 +84,14 @@ public class Recipe {
     @Column(nullable = false)
     private RecipeStatus status = RecipeStatus.DRAFT;
 
+    /**
+     * Dono da receita composta por IA. Receitas {@code AI_GENERATED} existem
+     * para snapshots/imagens e para o proprio cliente poder guardar no plano,
+     * mas nao pertencem ao catalogo editorial partilhado.
+     */
+    @Column(name = "generated_for_user_id")
+    private Long generatedForUserId;
+
     @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @JoinColumn(name = "recipe_id", nullable = false)
     @OrderBy("stepOrder asc")
@@ -185,11 +193,27 @@ public class Recipe {
 
     public void unpublish() {
         this.status = RecipeStatus.DRAFT;
+        this.generatedForUserId = null;
+    }
+
+    public void markAiGenerated(Long userId) {
+        this.status = RecipeStatus.AI_GENERATED;
+        this.generatedForUserId = userId;
     }
 
     /** Chamado por {@link RecipeImageService} depois do upload para o Storage ter sucesso. */
     public void applyImage(String url) {
         this.imageUrl = url;
+    }
+
+    /**
+     * Aplica o custo calculado por {@link RecipeCostCalculator} a partir dos
+     * ingredientes — usado por {@link RecipeService#createGenerated} (receitas
+     * IA), que ao contrario do fluxo editorial nao recebe custo manual do
+     * admin via {@link #updateDetails}.
+     */
+    public void applyEstimatedCost(BigDecimal estimatedCostMt) {
+        this.estimatedCostMt = estimatedCostMt;
     }
 
     @PrePersist
@@ -270,6 +294,10 @@ public class Recipe {
 
     public RecipeStatus status() {
         return status;
+    }
+
+    public Long generatedForUserId() {
+        return generatedForUserId;
     }
 
     public List<RecipeStep> steps() {

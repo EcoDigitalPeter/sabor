@@ -2,12 +2,12 @@ package com.ottimizo.common.error;
 
 import com.ottimizo.common.api.ApiResponse;
 import jakarta.validation.ConstraintViolationException;
-import java.util.stream.Collectors;
+import java.util.List;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
-import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -30,18 +30,18 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleInvalidBody(MethodArgumentNotValidException ex) {
-        String message = ex.getBindingResult().getFieldErrors().stream()
-            .map(this::formatFieldError)
-            .collect(Collectors.joining("; "));
-        return validation(message);
+        List<ApiResponse.FieldErrorDto> fieldErrors = ex.getBindingResult().getFieldErrors().stream()
+            .map(error -> new ApiResponse.FieldErrorDto(error.getField(), error.getDefaultMessage()))
+            .toList();
+        return validation(fieldErrors);
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ApiResponse<Void>> handleConstraint(ConstraintViolationException ex) {
-        String message = ex.getConstraintViolations().stream()
-            .map(violation -> violation.getPropertyPath() + ": " + violation.getMessage())
-            .collect(Collectors.joining("; "));
-        return validation(message);
+        List<ApiResponse.FieldErrorDto> fieldErrors = ex.getConstraintViolations().stream()
+            .map(violation -> new ApiResponse.FieldErrorDto(violation.getPropertyPath().toString(), violation.getMessage()))
+            .toList();
+        return validation(fieldErrors);
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -54,6 +54,18 @@ public class GlobalExceptionHandler {
         return ResponseEntity
             .status(ErrorCode.LSA020_IMPORT_INVALID_FILE.status())
             .body(ApiResponse.error(ErrorCode.LSA020_IMPORT_INVALID_FILE.name(), "Ficheiro excede o limite de 5 MB."));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDataIntegrity(DataIntegrityViolationException ex) {
+        log.error("Violacao de integridade de dados", ex);
+        String detail = ex.getMostSpecificCause().getMessage();
+        String message = detail != null && detail.contains("foreign key")
+            ? "Nao e possivel concluir esta operacao porque este registo esta a ser usado noutro local."
+            : "Ja existe um registo com esses dados.";
+        return ResponseEntity
+            .status(ErrorCode.LSA006_DUPLICATE.status())
+            .body(ApiResponse.error(ErrorCode.LSA006_DUPLICATE.name(), message));
     }
 
     @ExceptionHandler({AccessDeniedException.class, AuthenticationException.class})
@@ -80,7 +92,18 @@ public class GlobalExceptionHandler {
             .body(ApiResponse.error(ErrorCode.LSA001_VALIDATION.name(), detail));
     }
 
-    private String formatFieldError(FieldError error) {
-        return error.getField() + ": " + error.getDefaultMessage();
+    /**
+     * Mensagem de topo generica ("Verifique os campos assinalados.") — nunca a
+     * concatenacao tecnica campo+indice+mensagem em ingles do Bean Validation.
+     * O frontend usa {@code fieldErrors} para mostrar cada mensagem junto ao
+     * campo/linha correspondente.
+     */
+    private ResponseEntity<ApiResponse<Void>> validation(List<ApiResponse.FieldErrorDto> fieldErrors) {
+        if (fieldErrors.isEmpty()) {
+            return validation((String) null);
+        }
+        return ResponseEntity
+            .status(ErrorCode.LSA001_VALIDATION.status())
+            .body(ApiResponse.error(ErrorCode.LSA001_VALIDATION.name(), "Verifique os campos assinalados.", fieldErrors));
     }
 }

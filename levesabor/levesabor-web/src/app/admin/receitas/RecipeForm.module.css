@@ -98,6 +98,45 @@
   cursor: not-allowed;
 }
 
+.combobox {
+  position: relative;
+}
+
+.comboboxResults {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--cream-card);
+  border: 1px solid var(--tan);
+  border-radius: var(--radius-input);
+  box-shadow: 0 4px 12px rgba(36, 26, 20, 0.12);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.comboboxOption {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-input);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.comboboxOption:hover {
+  background: var(--cream-card-alt);
+}
+
 .fieldError {
   margin: 0;
   color: var(--error);

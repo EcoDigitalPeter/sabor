@@ -16,6 +16,10 @@ export function BottomSheet({ open, onClose, children }: BottomSheetProps) {
   const previouslyFocused = useRef<HTMLElement | null>(null);
   const [entered, setEntered] = useState(false);
 
+  // Efeito de abertura/fecho — depende só de `open`. Não pode depender de `onClose`:
+  // esse prop é recriado a cada tecla nos formulários que este sheet aloja (ex.
+  // IngredientSheet), e se entrasse nas deps o focus() abaixo reexecutava a cada
+  // keystroke, roubando o foco do campo de volta para o diálogo.
   useEffect(() => {
     if (!open) {
       setEntered(false);
@@ -30,6 +34,18 @@ export function BottomSheet({ open, onClose, children }: BottomSheetProps) {
 
     const frame = requestAnimationFrame(() => setEntered(true));
 
+    return () => {
+      cancelAnimationFrame(frame);
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused.current?.focus();
+    };
+  }, [open]);
+
+  // Efeito à parte para o Escape — pode depender de `onClose` com segurança, já que
+  // recriar o listener não tem efeito colateral visível (ao contrário do focus() acima).
+  useEffect(() => {
+    if (!open) return;
+
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         onClose();
@@ -38,10 +54,7 @@ export function BottomSheet({ open, onClose, children }: BottomSheetProps) {
 
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      cancelAnimationFrame(frame);
       document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-      previouslyFocused.current?.focus();
     };
   }, [open, onClose]);
 

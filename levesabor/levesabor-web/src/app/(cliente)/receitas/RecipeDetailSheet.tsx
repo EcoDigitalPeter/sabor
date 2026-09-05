@@ -23,7 +23,7 @@ export type RecipeDetailSheetProps = {
 
 export function RecipeDetailSheet({ recipe, onClose }: RecipeDetailSheetProps) {
   const costLabel = recipe?.estimatedCostMt != null ? `${recipe.estimatedCostMt} MT` : "—";
-  const photoSrc = resolveRecipePhoto(recipe?.imageUrl, recipe?.id);
+  const photoSrc = resolveRecipePhoto(recipe?.imageUrl, recipe?.name);
 
   return (
     <BottomSheet open={recipe !== null} onClose={onClose}>

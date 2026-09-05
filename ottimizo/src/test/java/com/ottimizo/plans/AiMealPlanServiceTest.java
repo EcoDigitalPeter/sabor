@@ -11,10 +11,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ottimizo.catalog.Ingredient;
+import com.ottimizo.catalog.IngredientCatalogService;
 import com.ottimizo.catalog.MealFeedbackService;
 import com.ottimizo.catalog.Recipe;
 import com.ottimizo.catalog.RecipeCatalogService;
 import com.ottimizo.catalog.RecipeImageService;
+import com.ottimizo.catalog.RecipeService;
 import com.ottimizo.catalog.RecipeSnapshotFactory;
 import com.ottimizo.common.audit.AuditService;
 import com.ottimizo.common.error.ErrorCode;
@@ -70,7 +73,11 @@ class AiMealPlanServiceTest {
     @Mock
     private RecipeCatalogService recipeCatalogService;
     @Mock
+    private IngredientCatalogService ingredientCatalogService;
+    @Mock
     private MealFeedbackService mealFeedbackService;
+    @Mock
+    private RecipeService recipeService;
     @Mock
     private RecipeImageService recipeImageService;
     @Mock
@@ -99,7 +106,7 @@ class AiMealPlanServiceTest {
         when(chatClientBuilder.build()).thenReturn(chatClient);
         service = new AiMealPlanService(
             mealGenerations, mealPlans, mealPlanDays, mealPlanEntries,
-            clientProfiles, recipeCatalogService, mealFeedbackService, recipeSnapshotFactory,
+            clientProfiles, recipeCatalogService, ingredientCatalogService, mealFeedbackService, recipeService, recipeSnapshotFactory,
             recipeImageService, audit, chatClientBuilder, objectMapper, null
         );
         ReflectionTestUtils.setField(service, "self", service);
@@ -122,6 +129,8 @@ class AiMealPlanServiceTest {
         org.mockito.Mockito.lenient().when(mealPlanEntries.save(any())).thenAnswer(inv -> inv.getArgument(0));
         org.mockito.Mockito.lenient().when(recipeImageService.ensureGenerated(any()))
             .thenReturn(null);
+        org.mockito.Mockito.lenient().when(ingredientCatalogService.eligibleFor(any()))
+            .thenReturn(List.of());
     }
 
     // ---- guardas sincronas (createGeneration) ------------------------------
@@ -207,7 +216,7 @@ class AiMealPlanServiceTest {
     }
 
     @Test
-    void generateAsync_iaEsgotaTentativas_marcaGeracaoComoFailed_comAiUnavailable() {
+    void generateAsync_iaEsgotaTentativas_distribuiFallbackDoCatalogoEMarcaReady() {
         CurrentUser actor = clientUser(USER_ID);
         ClientProfile profile = completeProfile(USER_ID, 2);
         when(clientProfiles.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
@@ -227,9 +236,9 @@ class AiMealPlanServiceTest {
         service.requestGeneration(actor);
 
         verify(callResponseSpec, times(2)).content(); // MAX_ATTEMPTS = 2
-        assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.FAILED);
-        assertThat(lastSavedGeneration().errorCode()).isEqualTo(ErrorCode.LSA013_AI_UNAVAILABLE.name());
-        verify(mealPlans, never()).save(any());
+        assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
+        assertThat(lastSavedGeneration().errorCode()).isNull();
+        verify(mealPlans).save(any());
     }
 
     @Test
@@ -272,6 +281,55 @@ class AiMealPlanServiceTest {
         assertThat(lastSavedGeneration().mealPlanId()).isEqualTo(500L);
 
         verify(audit).record(eq(USER_ID), eq("meal_plan.generation.ready"), eq("MealPlan"), eq(500L), any());
+    }
+
+    @Test
+    void generateAsync_poolSemanalGeradoComSucesso_distribuiReceitasGeradasPorMealTag() {
+        CurrentUser actor = clientUser(USER_ID);
+        ClientProfile profile = completeProfile(USER_ID, 2); // PEQUENO_ALMOCO, ALMOCO
+        when(clientProfiles.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
+        when(mealGenerations.existsByUserIdAndKindAndStatus(any(), any(), any())).thenReturn(false);
+        when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
+        when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+            .thenReturn(List.of(recipeWithKcal(10L, 400, "almoco")));
+        when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L), ingredientWithId(8L)));
+        when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn("""
+            {"recipes":[
+              {"name":"Papa de aveia e banana","description":"Pequeno-almoco simples.","mealTag":"pequeno-almoco","prepMinutes":10,
+               "ingredients":[{"ingredientId":7,"quantity":80,"unit":"g"}],"steps":["Cozinhar a aveia."]},
+              {"name":"Arroz com feijao nhemba","description":"Almoco saciante.","mealTag":"almoco","prepMinutes":30,
+               "ingredients":[{"ingredientId":8,"quantity":180,"unit":"g"}],"steps":["Cozer o feijao."]}
+            ]}
+            """);
+        when(recipeService.createGenerated(eq(USER_ID), eq("Papa de aveia e banana"), anyString(), eq("pequeno-almoco"), eq(10), any(), any()))
+            .thenReturn(recipeWithKcal(80L, 300, "pequeno-almoco"));
+        when(recipeService.createGenerated(eq(USER_ID), eq("Arroz com feijao nhemba"), anyString(), eq("almoco"), eq(30), any(), any()))
+            .thenReturn(recipeWithKcal(81L, 650, "almoco"));
+
+        service.requestGeneration(actor);
+
+        assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
+        var entryCaptor = org.mockito.ArgumentCaptor.forClass(MealPlanEntry.class);
+        int firstWeekDays = Math.min(7, YearMonth.now().lengthOfMonth());
+        verify(mealPlanEntries, times(firstWeekDays * 2)).save(entryCaptor.capture());
+        assertThat(entryCaptor.getAllValues())
+            .filteredOn(entry -> entry.mealSlot() == MealSlot.PEQUENO_ALMOCO)
+            .extracting(MealPlanEntry::recipeId)
+            .allMatch(id -> id.equals(80L));
+        assertThat(entryCaptor.getAllValues())
+            .filteredOn(entry -> entry.mealSlot() == MealSlot.ALMOCO)
+            .extracting(MealPlanEntry::recipeId)
+            .allMatch(id -> id.equals(81L));
+        verify(recipeService, times(2)).createGenerated(eq(USER_ID), anyString(), anyString(), anyString(), any(), any(), any());
     }
 
     @Test
@@ -410,6 +468,55 @@ class AiMealPlanServiceTest {
         assertThat(oldActive.status()).isEqualTo(MealPlanStatus.ARCHIVED);
     }
 
+    @Test
+    void generateAsync_iaNaoRespondeSlot_fallbackPrefereReceitaComMealTagCorrespondente() {
+        CurrentUser actor = clientUser(USER_ID);
+        ClientProfile profile = completeProfile(USER_ID, 4); // 4 refeicoes/dia -> todos os slots
+        when(clientProfiles.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
+        when(mealGenerations.existsByUserIdAndKindAndStatus(any(), any(), any())).thenReturn(false);
+        when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
+        when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
+
+        Recipe pequenoAlmoco = recipeWithKcal(50L, 400, "pequeno-almoco");
+        Recipe jantar = recipeWithKcal(51L, 600, "jantar");
+        Recipe lanche = recipeWithKcal(52L, 200, "lanche");
+        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+            .thenReturn(List.of(pequenoAlmoco, jantar, lanche));
+        when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        // IA nao devolve nenhum dia -- todos os slots de todos os dias caem no fallback.
+        when(callResponseSpec.content()).thenReturn("{\"days\":[]}");
+
+        service.requestGeneration(actor);
+
+        assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
+        var entryCaptor = org.mockito.ArgumentCaptor.forClass(MealPlanEntry.class);
+        int firstWeekDays = Math.min(7, YearMonth.now().lengthOfMonth());
+        verify(mealPlanEntries, times(firstWeekDays * 4)).save(entryCaptor.capture());
+
+        // Cada slot so' tem UMA receita elegivel com mealTag compativel -- se o fallback
+        // fosse rotacao cega pelo catalogo inteiro (comportamento antigo), estas
+        // asserções falhariam assim que a rotacao avancasse para outra receita.
+        assertThat(entryCaptor.getAllValues())
+            .filteredOn(entry -> entry.mealSlot() == MealSlot.PEQUENO_ALMOCO)
+            .extracting(MealPlanEntry::recipeId)
+            .allMatch(id -> id.equals(50L));
+        assertThat(entryCaptor.getAllValues())
+            .filteredOn(entry -> entry.mealSlot() == MealSlot.JANTAR)
+            .extracting(MealPlanEntry::recipeId)
+            .allMatch(id -> id.equals(51L));
+        assertThat(entryCaptor.getAllValues())
+            .filteredOn(entry -> entry.mealSlot() == MealSlot.LANCHE)
+            .extracting(MealPlanEntry::recipeId)
+            .allMatch(id -> id.equals(52L));
+    }
+
     // ---- fixtures -----------------------------------------------------------
 
     private CurrentUser clientUser(Long id) {
@@ -425,11 +532,32 @@ class AiMealPlanServiceTest {
     }
 
     private Recipe recipeWithKcal(long id, int kcal) {
-        Recipe recipe = new Recipe("Receita " + id, "descricao", "almoco", null, 15, 2, null, List.of());
+        return recipeWithKcal(id, kcal, "almoco");
+    }
+
+    private Recipe recipeWithKcal(long id, int kcal, String mealTag) {
+        Recipe recipe = new Recipe("Receita " + id, "descricao", mealTag, null, 15, 2, null, List.of());
         ReflectionTestUtils.setField(recipe, "id", id);
         recipe.publish();
         recipe.applyOverrideMacros(BigDecimal.valueOf(kcal), 25, 55, 15, 5);
         return recipe;
+    }
+
+    private Ingredient ingredientWithId(long id) {
+        Ingredient ingredient = new Ingredient(
+            "Ingrediente " + id,
+            "base",
+            "g",
+            BigDecimal.valueOf(100),
+            BigDecimal.TEN,
+            BigDecimal.TEN,
+            BigDecimal.ONE,
+            BigDecimal.ONE,
+            null,
+            false
+        );
+        ReflectionTestUtils.setField(ingredient, "id", id);
+        return ingredient;
     }
 
     /** Estado actual (mesma referencia) da MealGeneration criada em {@code createGeneration}. */

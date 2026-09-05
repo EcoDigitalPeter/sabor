@@ -182,7 +182,7 @@ export default function RefeicaoPage({ params }: { params: { entryId: string } }
   }
 
   const recipe = entry.recipe;
-  const photoSrc = resolveRecipePhoto(recipe?.imageUrl, recipe?.recipeId);
+  const photoSrc = resolveRecipePhoto(recipe?.imageUrl, recipe?.name);
   const costLabel = recipe?.estimatedCostMt != null ? `${recipe.estimatedCostMt} MT` : "—";
 
   return (

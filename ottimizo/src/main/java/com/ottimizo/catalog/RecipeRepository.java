@@ -15,6 +15,10 @@ public interface RecipeRepository extends JpaRepository<Recipe, Long> {
 
     boolean existsByNameIgnoreCaseAndIdNot(String name, Long id);
 
+    boolean existsByNameIgnoreCaseAndStatusNot(String name, RecipeStatus status);
+
+    boolean existsByNameIgnoreCaseAndIdNotAndStatusNot(String name, Long id, RecipeStatus status);
+
     /**
      * Pesquisa administrativa da tabela de receitas (F2-ADM-05): filtro opcional por
      * estado, por tag de saude (pertenca no array {@code health_tags}) e por nome
@@ -24,6 +28,7 @@ public interface RecipeRepository extends JpaRepository<Recipe, Long> {
         value = """
             select r.* from recipes r
             where (:status is null or r.status = :status)
+              and (:status is not null or r.status <> 'AI_GENERATED')
               and (:tag is null or :tag = any(r.health_tags))
               and (:q is null or lower(r.name) like lower(concat('%', cast(:q as text), '%')))
             order by r.updated_at desc, r.name asc
@@ -31,6 +36,7 @@ public interface RecipeRepository extends JpaRepository<Recipe, Long> {
         countQuery = """
             select count(*) from recipes r
             where (:status is null or r.status = :status)
+              and (:status is not null or r.status <> 'AI_GENERATED')
               and (:tag is null or :tag = any(r.health_tags))
               and (:q is null or lower(r.name) like lower(concat('%', cast(:q as text), '%')))
             """,

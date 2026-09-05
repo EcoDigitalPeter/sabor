@@ -4,15 +4,15 @@
 // (useState + mapa de erros), mesmo padrão de src/app/admin/ingredientes/IngredientSheet.tsx.
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { Plus, Trash2, ArrowUp, ArrowDown } from "lucide-react";
 import { ApiError } from "@/lib/api";
+import { applySimpleFieldErrors, groupArrayFieldErrors, resolveApiFieldErrors } from "@/lib/formErrors";
 import { useAdminIngredients } from "@/hooks/useAdminIngredients";
 import { useCreateRecipe, useUpdateRecipe, type Recipe, type RecipeRequest } from "@/hooks/useAdminRecipes";
 import { HEALTH_TAGS_VOCAB } from "@/data/health-tags";
 import { FormField, formFieldErrorId } from "@/components/ui/FormField";
 import { Input } from "@/components/ui/Input";
-import { Select } from "@/components/ui/Select";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Chip } from "@/components/ui/Chip";
 import { Button } from "@/components/ui/Button";
@@ -30,7 +30,9 @@ export type RecipeFormProps = {
   onSaved: (recipe: Recipe) => void;
 };
 
-type FormErrors = Partial<Record<"name" | "prepMinutes" | "servings" | "ingredients" | "steps", string>>;
+type FormErrors = Partial<
+  Record<"name" | "prepMinutes" | "servings" | "estimatedCostMt" | "ingredients" | "steps", string>
+>;
 
 function newKey(): string {
   return Math.random().toString(36).slice(2);
@@ -56,18 +58,89 @@ function toStepRows(recipe?: Recipe): StepRow[] {
     .map((step) => ({ key: newKey(), text: step.text ?? "" }));
 }
 
+const INGREDIENT_SEARCH_DEBOUNCE_MS = 300;
+
+type IngredientPick = { id: number; name: string; baseUnit: string };
+
+/**
+ * Combo de pesquisa por nome (em vez de um <select> com os primeiros 100
+ * ingredientes) — garante que qualquer ingrediente do catálogo, incluindo os
+ * criados recentemente, é sempre alcançável, independentemente de quantos
+ * existam. Um componente próprio por linha (em vez de um único fetch
+ * partilhado) para poder chamar useAdminIngredients com a pesquisa da sua
+ * própria linha sem violar as regras dos hooks dentro do .map().
+ */
+function IngredientCombobox({
+  displayName,
+  onSelect,
+  error,
+}: {
+  displayName: string;
+  onSelect: (ingredient: IngredientPick) => void;
+  error?: boolean;
+}) {
+  const [query, setQuery] = useState(displayName);
+  const [debouncedQuery, setDebouncedQuery] = useState(displayName);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    setQuery(displayName);
+  }, [displayName]);
+
+  useEffect(() => {
+    const timeout = setTimeout(() => setDebouncedQuery(query), INGREDIENT_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timeout);
+  }, [query]);
+
+  const { data } = useAdminIngredients({ page: 0, size: 20, q: debouncedQuery });
+  const options: IngredientPick[] = (data?.items ?? []).flatMap((ing) =>
+    ing.id != null ? [{ id: ing.id, name: ing.name ?? `#${ing.id}`, baseUnit: ing.baseUnit ?? "" }] : [],
+  );
+
+  return (
+    <div className={styles.combobox}>
+      <Input
+        aria-label="Ingrediente"
+        placeholder="Pesquisar ingrediente…"
+        value={query}
+        error={error}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+      />
+      {open && query.trim().length > 0 && options.length > 0 ? (
+        <ul className={styles.comboboxResults}>
+          {options.map((ing) => (
+            <li key={ing.id}>
+              <button
+                type="button"
+                className={styles.comboboxOption}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  onSelect(ing);
+                  setQuery(ing.name);
+                  setOpen(false);
+                }}
+              >
+                {ing.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 export function RecipeForm({ mode, recipe, onSaved }: RecipeFormProps) {
   const idPrefix = useId();
   const { showToast } = useToast();
   const createRecipe = useCreateRecipe();
   const updateRecipe = useUpdateRecipe(recipe?.id ?? -1);
   const mutation = mode === "edit" ? updateRecipe : createRecipe;
-
-  const { data: ingredientCatalog } = useAdminIngredients({ page: 0, size: 100, q: "" });
-  const ingredientOptions = [
-    { value: "", label: "Escolhe um ingrediente…" },
-    ...(ingredientCatalog?.items ?? []).map((ing) => ({ value: String(ing.id), label: ing.name ?? `#${ing.id}` })),
-  ];
 
   const [name, setName] = useState(recipe?.name ?? "");
   const [description, setDescription] = useState(recipe?.description ?? "");
@@ -82,18 +155,19 @@ export function RecipeForm({ mode, recipe, onSaved }: RecipeFormProps) {
   const [useOverride, setUseOverride] = useState(false);
   const [overrideMacros, setOverrideMacros] = useState({ proteina: "", carbs: "", gordura: "", fibra: "" });
   const [errors, setErrors] = useState<FormErrors>({});
+  const [ingredientErrors, setIngredientErrors] = useState<Record<string, string>>({});
+  const [stepErrors, setStepErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   function updateIngredientRow(key: string, patch: Partial<IngredientRow>) {
     setIngredients((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   }
 
-  function handleIngredientSelect(key: string, ingredientIdValue: string) {
-    const selected = ingredientCatalog?.items?.find((ing) => String(ing.id) === ingredientIdValue);
+  function handleIngredientSelect(key: string, ingredient: IngredientPick) {
     updateIngredientRow(key, {
-      ingredientId: ingredientIdValue,
-      name: selected?.name ?? "",
-      unit: selected?.baseUnit ?? "",
+      ingredientId: String(ingredient.id),
+      name: ingredient.name,
+      unit: ingredient.baseUnit,
     });
   }
 
@@ -176,17 +250,65 @@ export function RecipeForm({ mode, recipe, onSaved }: RecipeFormProps) {
     };
 
     setSubmitError(null);
+    setIngredientErrors({});
+    setStepErrors({});
     mutation.mutate(body, {
       onSuccess: (saved) => {
         showToast(mode === "edit" ? "Receita atualizada." : "Receita criada.");
         onSaved(saved);
       },
       onError: (error) => {
-        if (error instanceof ApiError && error.code === "LSA006_DUPLICATE") {
-          setErrors((current) => ({ ...current, name: error.message }));
-        } else {
-          setSubmitError(error instanceof ApiError ? error.message : "Não foi possível guardar a receita.");
+        if (!(error instanceof ApiError)) {
+          setSubmitError("Não foi possível guardar a receita.");
+          return;
         }
+        if (error.code === "LSA006_DUPLICATE" && !error.fieldErrors?.length) {
+          setErrors((current) => ({ ...current, name: error.message }));
+          return;
+        }
+        if (error.fieldErrors?.length) {
+          const resolved = resolveApiFieldErrors(error.fieldErrors);
+          setErrors((current) => applySimpleFieldErrors(resolved, current));
+
+          const validIngredientRows = ingredients.filter((row) => row.ingredientId && row.quantity);
+          const ingredientGrouped = groupArrayFieldErrors(resolved, "ingredients");
+          const nextIngredientErrors: Record<string, string> = {};
+          ingredientGrouped.forEach((messages, index) => {
+            const row = validIngredientRows[index];
+            if (row) nextIngredientErrors[row.key] = `${row.name || "Ingrediente"}: ${messages.join(" ")}`;
+          });
+          setIngredientErrors(nextIngredientErrors);
+
+          const validStepRows = steps.filter((row) => row.text.trim().length > 0);
+          const stepGrouped = groupArrayFieldErrors(resolved, "steps");
+          const nextStepErrors: Record<string, string> = {};
+          stepGrouped.forEach((messages, index) => {
+            const row = validStepRows[index];
+            if (row) nextStepErrors[row.key] = messages.join(" ");
+          });
+          setStepErrors(nextStepErrors);
+
+          const fieldToId: Record<string, string> = {
+            name: nameId,
+            prepMinutes: prepId,
+            servings: servingsId,
+            estimatedCostMt: costId,
+          };
+          const firstSimple = resolved.find((item) => item.simpleField && fieldToId[item.simpleField]);
+          if (firstSimple?.simpleField) {
+            document.getElementById(fieldToId[firstSimple.simpleField])?.focus();
+          } else {
+            const firstRowKey = Object.keys(nextIngredientErrors)[0];
+            if (firstRowKey) {
+              document.getElementById(`ingredient-row-${firstRowKey}`)?.scrollIntoView({
+                behavior: "smooth",
+                block: "center",
+              });
+            }
+          }
+          return;
+        }
+        setSubmitError(error.message);
       },
     });
   }
@@ -240,12 +362,18 @@ export function RecipeForm({ mode, recipe, onSaved }: RecipeFormProps) {
               onChange={(event) => setServings(event.target.value)}
             />
           </FormField>
-          <FormField label="Custo estimado (MT)" htmlFor={costId} hint="Opcional.">
+          <FormField
+            label="Custo estimado (MT)"
+            htmlFor={costId}
+            hint="Opcional. Se deixar em branco, é calculado a partir do custo dos ingredientes."
+            error={errors.estimatedCostMt}
+          >
             <Input
               id={costId}
               type="number"
               min={0}
               value={estimatedCostMt}
+              error={!!errors.estimatedCostMt}
               onChange={(event) => setEstimatedCostMt(event.target.value)}
             />
           </FormField>
@@ -257,36 +385,40 @@ export function RecipeForm({ mode, recipe, onSaved }: RecipeFormProps) {
         {errors.ingredients ? <p className={styles.fieldError}>{errors.ingredients}</p> : null}
 
         {ingredients.map((row) => (
-          <div key={row.key} className={styles.ingredientRow}>
-            <Select
-              aria-label="Ingrediente"
-              options={ingredientOptions}
-              value={row.ingredientId}
-              onChange={(event) => handleIngredientSelect(row.key, event.target.value)}
-            />
-            <Input
-              aria-label="Quantidade"
-              type="number"
-              min={0}
-              step="any"
-              placeholder="Qtd."
-              value={row.quantity}
-              onChange={(event) => updateIngredientRow(row.key, { quantity: event.target.value })}
-            />
-            <Input
-              aria-label="Unidade"
-              placeholder="Unidade"
-              value={row.unit}
-              onChange={(event) => updateIngredientRow(row.key, { unit: event.target.value })}
-            />
-            <button
-              type="button"
-              className={styles.iconButton}
-              aria-label="Remover ingrediente"
-              onClick={() => removeIngredientRow(row.key)}
-            >
-              <Trash2 size={16} aria-hidden="true" />
-            </button>
+          <div key={row.key} id={`ingredient-row-${row.key}`}>
+            <div className={styles.ingredientRow}>
+              <IngredientCombobox
+                displayName={row.name}
+                error={!!ingredientErrors[row.key]}
+                onSelect={(ingredient) => handleIngredientSelect(row.key, ingredient)}
+              />
+              <Input
+                aria-label="Quantidade"
+                type="number"
+                min={0}
+                step="any"
+                placeholder="Qtd."
+                error={!!ingredientErrors[row.key]}
+                value={row.quantity}
+                onChange={(event) => updateIngredientRow(row.key, { quantity: event.target.value })}
+              />
+              <Input
+                aria-label="Unidade"
+                placeholder="Unidade"
+                error={!!ingredientErrors[row.key]}
+                value={row.unit}
+                onChange={(event) => updateIngredientRow(row.key, { unit: event.target.value })}
+              />
+              <button
+                type="button"
+                className={styles.iconButton}
+                aria-label="Remover ingrediente"
+                onClick={() => removeIngredientRow(row.key)}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+              </button>
+            </div>
+            {ingredientErrors[row.key] ? <p className={styles.fieldError}>{ingredientErrors[row.key]}</p> : null}
           </div>
         ))}
 
@@ -300,41 +432,45 @@ export function RecipeForm({ mode, recipe, onSaved }: RecipeFormProps) {
         {errors.steps ? <p className={styles.fieldError}>{errors.steps}</p> : null}
 
         {steps.map((row, index) => (
-          <div key={row.key} className={styles.stepRow}>
-            <span className={styles.stepNumber}>{index + 1}</span>
-            <Input
-              aria-label={`Passo ${index + 1}`}
-              value={row.text}
-              onChange={(event) => setSteps((rows) => rows.map((r) => (r.key === row.key ? { ...r, text: event.target.value } : r)))}
-            />
-            <div className={styles.stepActions}>
-              <button
-                type="button"
-                className={styles.iconButton}
-                aria-label={`Mover passo ${index + 1} para cima`}
-                disabled={index === 0}
-                onClick={() => moveStep(index, -1)}
-              >
-                <ArrowUp size={16} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className={styles.iconButton}
-                aria-label={`Mover passo ${index + 1} para baixo`}
-                disabled={index === steps.length - 1}
-                onClick={() => moveStep(index, 1)}
-              >
-                <ArrowDown size={16} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className={styles.iconButton}
-                aria-label={`Remover passo ${index + 1}`}
-                onClick={() => removeStep(row.key)}
-              >
-                <Trash2 size={16} aria-hidden="true" />
-              </button>
+          <div key={row.key} id={`step-row-${row.key}`}>
+            <div className={styles.stepRow}>
+              <span className={styles.stepNumber}>{index + 1}</span>
+              <Input
+                aria-label={`Passo ${index + 1}`}
+                value={row.text}
+                error={!!stepErrors[row.key]}
+                onChange={(event) => setSteps((rows) => rows.map((r) => (r.key === row.key ? { ...r, text: event.target.value } : r)))}
+              />
+              <div className={styles.stepActions}>
+                <button
+                  type="button"
+                  className={styles.iconButton}
+                  aria-label={`Mover passo ${index + 1} para cima`}
+                  disabled={index === 0}
+                  onClick={() => moveStep(index, -1)}
+                >
+                  <ArrowUp size={16} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={styles.iconButton}
+                  aria-label={`Mover passo ${index + 1} para baixo`}
+                  disabled={index === steps.length - 1}
+                  onClick={() => moveStep(index, 1)}
+                >
+                  <ArrowDown size={16} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={styles.iconButton}
+                  aria-label={`Remover passo ${index + 1}`}
+                  onClick={() => removeStep(row.key)}
+                >
+                  <Trash2 size={16} aria-hidden="true" />
+                </button>
+              </div>
             </div>
+            {stepErrors[row.key] ? <p className={styles.fieldError}>{stepErrors[row.key]}</p> : null}
           </div>
         ))}
 

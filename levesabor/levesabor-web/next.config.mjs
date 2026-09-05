@@ -40,9 +40,32 @@ const withPWA = withPWAInit({
 // A Vercel tem o seu próprio pipeline de build/serve e não usa este modo — mantê-lo ligado não é
 // fatal, mas muda como o Next traça/empacota dependências do servidor e é uma fonte conhecida de
 // problemas de resolução de assets na Vercel. Reintroduzir só se um alvo de deploy não-Vercel precisar.
+//
+// images.remotePatterns: next/image recusa em runtime qualquer `src` externo cujo hostname não
+// esteja aqui listado ("hostname is not configured under images in your next.config.js"). As fotos
+// de receita geradas por IA (BE-C10) vêm do Supabase Storage (`recipe.imageUrl`, ver RecipeHero.tsx)
+// — sem esta entrada, essas imagens reais nunca renderizam (só as de fallback local em
+// public/images/receitas/ funcionam, por serem same-origin). Hostname derivado de
+// NEXT_PUBLIC_SUPABASE_URL (já usado em src/lib/supabase.ts) em vez de hardcoded, para acompanhar
+// o projecto Supabase configurado em cada ambiente.
+const supabaseHostname = process.env.NEXT_PUBLIC_SUPABASE_URL
+  ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).hostname
+  : undefined;
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  images: {
+    remotePatterns: supabaseHostname
+      ? [
+          {
+            protocol: "https",
+            hostname: supabaseHostname,
+            pathname: "/storage/v1/object/public/**",
+          },
+        ]
+      : [],
+  },
 };
 
 // withBundleAnalyzer por fora: só embrulha o output final do withPWA para injetar o

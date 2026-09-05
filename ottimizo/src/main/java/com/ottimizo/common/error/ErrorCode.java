@@ -28,6 +28,7 @@ public enum ErrorCode {
     LSA025_IMAGE_GENERATION_FAILED(HttpStatus.BAD_GATEWAY, "Nao foi possivel gerar a imagem. Tenta novamente."),
     LSA030_INVALID_ORDER_TRANSITION(HttpStatus.CONFLICT, "Transicao de estado invalida."),
     LSA031_IMPORT_ALREADY_PROCESSED(HttpStatus.CONFLICT, "Este import ja foi aplicado ou nao esta valido para confirmar."),
+    LSA026_RECIPE_IN_USE(HttpStatus.CONFLICT, "Esta receita esta a ser usada num plano de refeicoes e nao pode ser eliminada."),
     LSA099_INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR, "Erro interno. A equipa foi notificada.");
 
     private final HttpStatus status;

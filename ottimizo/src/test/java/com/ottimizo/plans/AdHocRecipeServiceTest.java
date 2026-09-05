@@ -12,10 +12,13 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.ottimizo.catalog.Ingredient;
+import com.ottimizo.catalog.IngredientCatalogService;
 import com.ottimizo.catalog.MealFeedbackService;
 import com.ottimizo.catalog.Recipe;
 import com.ottimizo.catalog.RecipeCatalogService;
 import com.ottimizo.catalog.RecipeImageService;
+import com.ottimizo.catalog.RecipeIngredientRequest;
 import com.ottimizo.catalog.RecipeService;
 import com.ottimizo.catalog.RecipeSnapshotFactory;
 import com.ottimizo.common.audit.AuditService;
@@ -58,6 +61,8 @@ class AdHocRecipeServiceTest {
     @Mock
     private RecipeCatalogService recipeCatalogService;
     @Mock
+    private IngredientCatalogService ingredientCatalogService;
+    @Mock
     private MealFeedbackService mealFeedbackService;
     @Mock
     private RecipeService recipeService;
@@ -85,9 +90,10 @@ class AdHocRecipeServiceTest {
     @BeforeEach
     void setUp() {
         lenient().when(chatClientBuilder.build()).thenReturn(chatClient);
+        lenient().when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L)));
         service = new AdHocRecipeService(
             adHocRequests, mealPlanEntries, clientProfiles, recipeCatalogService,
-            mealFeedbackService, recipeService, recipeSnapshotFactory, recipeImageService,
+            ingredientCatalogService, mealFeedbackService, recipeService, recipeSnapshotFactory, recipeImageService,
             audit, chatClientBuilder, objectMapper, null
         );
         ReflectionTestUtils.setField(service, "self", service);
@@ -159,6 +165,124 @@ class AdHocRecipeServiceTest {
 
         assertThat(saved.status()).isEqualTo(MealGenerationStatus.READY);
         assertThat(saved.recipeSnapshot().get("recipeId").asLong()).isEqualTo(9L);
+    }
+
+    @Test
+    void requestGeneration_iaCompoeReceitaValida_criaReceitaGeradaECalculadaPeloRecipeService() {
+        CurrentUser actor = clientUser(USER_A);
+        when(adHocRequests.countByUserIdAndCreatedAtGreaterThanEqual(org.mockito.ArgumentMatchers.eq(USER_A), any()))
+            .thenReturn(0L);
+        AdHocRecipeRequest saved = adHocRecipeRequest(USER_A, 500L);
+        when(adHocRequests.save(any())).thenReturn(saved);
+        when(adHocRequests.findById(500L)).thenReturn(Optional.of(saved));
+        when(clientProfiles.findByUserId(USER_A)).thenReturn(Optional.empty());
+        when(mealFeedbackService.likedRecipeIds(USER_A)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_A)).thenReturn(Set.of());
+        Recipe inspiration = recipeWithId(9L);
+        when(recipeCatalogService.eligibleFor(any(), anySet(), anySet())).thenReturn(List.of(inspiration));
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn("""
+            {"name":"Caril leve de peixe","description":"Proteico e simples.","mealTag":"jantar","prepMinutes":25,
+             "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],
+             "steps":["Temperar o peixe.","Cozinhar em lume brando."]}
+            """);
+        Recipe generated = recipeWithId(70L, "jantar");
+        generated.markAiGenerated(USER_A);
+        when(recipeService.createGenerated(
+            org.mockito.ArgumentMatchers.eq(USER_A),
+            org.mockito.ArgumentMatchers.eq("Caril leve de peixe"),
+            org.mockito.ArgumentMatchers.eq("Proteico e simples."),
+            org.mockito.ArgumentMatchers.eq("jantar"),
+            org.mockito.ArgumentMatchers.eq(25),
+            any(),
+            org.mockito.ArgumentMatchers.eq(List.of("Temperar o peixe.", "Cozinhar em lume brando."))
+        )).thenReturn(generated);
+        when(recipeImageService.ensureGenerated(70L)).thenReturn(generated);
+
+        service.requestGeneration(new AdHocRecipeCreateRequest(MealSlot.JANTAR, null, "quero peixe"), actor);
+
+        assertThat(saved.status()).isEqualTo(MealGenerationStatus.READY);
+        assertThat(saved.recipeSnapshot().get("recipeId").asLong()).isEqualTo(70L);
+        var linesCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
+        org.mockito.Mockito.verify(recipeService).createGenerated(
+            org.mockito.ArgumentMatchers.eq(USER_A),
+            anyString(),
+            anyString(),
+            anyString(),
+            org.mockito.ArgumentMatchers.eq(25),
+            linesCaptor.capture(),
+            any()
+        );
+        assertThat((List<RecipeIngredientRequest>) linesCaptor.getValue())
+            .extracting(RecipeIngredientRequest::ingredientId)
+            .containsExactly(7L);
+    }
+
+    @Test
+    void requestGeneration_iaDevolveIngredientIdForaDaPaleta_descartaEFazFallback() {
+        CurrentUser actor = clientUser(USER_A);
+        when(adHocRequests.countByUserIdAndCreatedAtGreaterThanEqual(org.mockito.ArgumentMatchers.eq(USER_A), any()))
+            .thenReturn(0L);
+        AdHocRecipeRequest saved = adHocRecipeRequest(USER_A, 500L);
+        when(adHocRequests.save(any())).thenReturn(saved);
+        when(adHocRequests.findById(500L)).thenReturn(Optional.of(saved));
+        when(clientProfiles.findByUserId(USER_A)).thenReturn(Optional.empty());
+        when(mealFeedbackService.likedRecipeIds(USER_A)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_A)).thenReturn(Set.of());
+        Recipe fallback = recipeWithId(9L, "jantar");
+        when(recipeCatalogService.eligibleFor(any(), anySet(), anySet())).thenReturn(List.of(fallback));
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn("""
+            {"name":"Receita inventada","description":"x","mealTag":"jantar","prepMinutes":10,
+             "ingredients":[{"ingredientId":999,"quantity":150,"unit":"g"}],
+             "steps":["Misturar."]}
+            """);
+        when(recipeImageService.ensureGenerated(9L)).thenReturn(fallback);
+
+        service.requestGeneration(new AdHocRecipeCreateRequest(MealSlot.JANTAR, null, null), actor);
+
+        assertThat(saved.status()).isEqualTo(MealGenerationStatus.READY);
+        assertThat(saved.recipeSnapshot().get("recipeId").asLong()).isEqualTo(9L);
+        org.mockito.Mockito.verify(recipeService, org.mockito.Mockito.never()).createGenerated(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void requestGeneration_iaFails_fallbackPrefersRecipeMatchingRequestedMealSlot() {
+        CurrentUser actor = clientUser(USER_A);
+        when(adHocRequests.countByUserIdAndCreatedAtGreaterThanEqual(org.mockito.ArgumentMatchers.eq(USER_A), any()))
+            .thenReturn(0L);
+        AdHocRecipeRequest saved = new AdHocRecipeRequest(USER_A, MealSlot.JANTAR, null, null);
+        ReflectionTestUtils.setField(saved, "id", 500L);
+        when(adHocRequests.save(any())).thenReturn(saved);
+        when(adHocRequests.findById(500L)).thenReturn(Optional.of(saved));
+        when(clientProfiles.findByUserId(USER_A)).thenReturn(Optional.empty());
+        when(mealFeedbackService.likedRecipeIds(USER_A)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_A)).thenReturn(Set.of());
+        // Primeira elegivel e' de almoco (nao bate com o mealSlot pedido); a segunda
+        // e' de jantar -- o fallback deve preferir esta ultima em vez de "a primeira".
+        Recipe almocoRecipe = recipeWithId(9L, "almoco");
+        Recipe jantarRecipe = recipeWithId(10L, "jantar");
+        when(recipeCatalogService.eligibleFor(any(), anySet(), anySet())).thenReturn(List.of(almocoRecipe, jantarRecipe));
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenThrow(new RuntimeException("IA indisponivel"));
+        when(recipeImageService.ensureGenerated(10L)).thenReturn(jantarRecipe);
+
+        service.requestGeneration(new AdHocRecipeCreateRequest(MealSlot.JANTAR, null, null), actor);
+
+        assertThat(saved.status()).isEqualTo(MealGenerationStatus.READY);
+        assertThat(saved.recipeSnapshot().get("recipeId").asLong()).isEqualTo(10L);
     }
 
     @Test
@@ -238,6 +362,40 @@ class AdHocRecipeServiceTest {
     }
 
     @Test
+    void replaceEntry_aiGeneratedFromSameUser_appliesAndResetsFeedback() {
+        CurrentUser actor = clientUser(USER_A);
+        MealPlanEntry entry = mealPlanEntry(USER_A, 1000L);
+        ReflectionTestUtils.setField(entry, "feedback", EntryFeedback.LIKE);
+        when(mealPlanEntries.findByIdWithOwnership(1000L)).thenReturn(Optional.of(entry));
+        Recipe generated = recipeWithId(9L);
+        generated.markAiGenerated(USER_A);
+        when(recipeService.get(9L)).thenReturn(generated);
+
+        MealPlanEntryResponse response = service.replaceEntry(1000L, 9L, actor);
+
+        assertThat(response.recipe().get("recipeId").asLong()).isEqualTo(9L);
+        assertThat(entry.recipeId()).isEqualTo(9L);
+        assertThat(entry.feedback()).isEqualTo(EntryFeedback.NONE);
+    }
+
+    @Test
+    void replaceEntry_aiGeneratedFromOtherUser_throwsNotFound() {
+        CurrentUser actor = clientUser(USER_A);
+        MealPlanEntry entry = mealPlanEntry(USER_A, 1000L);
+        when(mealPlanEntries.findByIdWithOwnership(1000L)).thenReturn(Optional.of(entry));
+        Recipe generated = recipeWithId(9L);
+        generated.markAiGenerated(USER_B);
+        when(recipeService.get(9L)).thenReturn(generated);
+
+        assertThatThrownBy(() -> service.replaceEntry(1000L, 9L, actor))
+            .isInstanceOf(ServiceException.class)
+            .extracting("code")
+            .isEqualTo(ErrorCode.LSA005_NOT_FOUND);
+
+        assertThat(entry.recipeId()).isEqualTo(1L);
+    }
+
+    @Test
     void replaceEntry_publishedRecipe_appliesAndResetsFeedback() {
         CurrentUser actor = clientUser(USER_A);
         MealPlanEntry entry = mealPlanEntry(USER_A, 1000L);
@@ -279,9 +437,30 @@ class AdHocRecipeServiceTest {
     }
 
     private Recipe recipeWithId(long id) {
-        Recipe recipe = new Recipe("Receita " + id, "descricao", "almoco", null, 15, 2, null, List.of());
+        return recipeWithId(id, "almoco");
+    }
+
+    private Recipe recipeWithId(long id, String mealTag) {
+        Recipe recipe = new Recipe("Receita " + id, "descricao", mealTag, null, 15, 2, null, List.of());
         ReflectionTestUtils.setField(recipe, "id", id);
         recipe.applyOverrideMacros(BigDecimal.valueOf(500), 25, 55, 15, 5);
         return recipe;
+    }
+
+    private Ingredient ingredientWithId(long id) {
+        Ingredient ingredient = new Ingredient(
+            "Ingrediente " + id,
+            "base",
+            "g",
+            BigDecimal.valueOf(100),
+            BigDecimal.TEN,
+            BigDecimal.TEN,
+            BigDecimal.ONE,
+            BigDecimal.ONE,
+            null,
+            false
+        );
+        ReflectionTestUtils.setField(ingredient, "id", id);
+        return ingredient;
     }
 }

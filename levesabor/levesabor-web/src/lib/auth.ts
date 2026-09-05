@@ -87,10 +87,11 @@ export async function login(email: string, password: string): Promise<Session> {
     });
     return applyAuthResult(result);
   }
-  const { error } = await getSupabase().auth.signInWithPassword({ email, password });
+  const { data, error } = await getSupabase().auth.signInWithPassword({ email, password });
   if (error) {
     throw new ApiError(error.message);
   }
+  setAccessToken(data.session?.access_token ?? null);
   return bootstrapSession();
 }
 
@@ -107,11 +108,15 @@ export async function register(
     });
     return applyAuthResult(result);
   }
-  const { error } = await getSupabase().auth.signUp({ email, password, options: { data: { name } } });
+  const { data, error } = await getSupabase().auth.signUp({ email, password, options: { data: { name } } });
   if (error) {
     throw new ApiError(error.message);
   }
-  return bootstrapSession(name);
+  setAccessToken(data.session?.access_token ?? null);
+  const next = await bootstrapSession(name);
+  const refreshed = await getSupabase().auth.refreshSession();
+  setAccessToken(refreshed.data.session?.access_token ?? data.session?.access_token ?? null);
+  return next;
 }
 
 export async function logout(): Promise<void> {

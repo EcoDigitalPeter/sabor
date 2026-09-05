@@ -4,6 +4,7 @@ import com.ottimizo.common.audit.AuditService;
 import com.ottimizo.common.error.ErrorCode;
 import com.ottimizo.common.error.ServiceException;
 import com.ottimizo.common.security.CurrentUser;
+import com.ottimizo.plans.MealPlanEntryRepository;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,23 +23,29 @@ public class RecipeService {
     private final RecipeRepository recipes;
     private final IngredientRepository ingredients;
     private final RecipeMacroCalculator macroCalculator;
+    private final RecipeCostCalculator costCalculator;
     private final RecipePublicationValidator publicationValidator;
     private final RecipeSwapReasonRepository swapReasons;
+    private final MealPlanEntryRepository mealPlanEntries;
     private final AuditService audit;
 
     public RecipeService(
         RecipeRepository recipes,
         IngredientRepository ingredients,
         RecipeMacroCalculator macroCalculator,
+        RecipeCostCalculator costCalculator,
         RecipePublicationValidator publicationValidator,
         RecipeSwapReasonRepository swapReasons,
+        MealPlanEntryRepository mealPlanEntries,
         AuditService audit
     ) {
         this.recipes = recipes;
         this.ingredients = ingredients;
         this.macroCalculator = macroCalculator;
+        this.costCalculator = costCalculator;
         this.publicationValidator = publicationValidator;
         this.swapReasons = swapReasons;
+        this.mealPlanEntries = mealPlanEntries;
         this.audit = audit;
     }
 
@@ -101,7 +108,7 @@ public class RecipeService {
 
     @Transactional
     public Recipe create(RecipeRequest request, CurrentUser actor) {
-        if (recipes.existsByNameIgnoreCase(request.name().trim())) {
+        if (recipes.existsByNameIgnoreCaseAndStatusNot(request.name().trim(), RecipeStatus.AI_GENERATED)) {
             throw new ServiceException(ErrorCode.LSA006_DUPLICATE, "Ja existe uma receita com este nome.");
         }
         Recipe recipe = new Recipe(
@@ -123,7 +130,7 @@ public class RecipeService {
     @Transactional
     public Recipe update(Long id, RecipeRequest request, CurrentUser actor) {
         Recipe recipe = get(id);
-        if (recipes.existsByNameIgnoreCaseAndIdNot(request.name().trim(), id)) {
+        if (recipes.existsByNameIgnoreCaseAndIdNotAndStatusNot(request.name().trim(), id, RecipeStatus.AI_GENERATED)) {
             throw new ServiceException(ErrorCode.LSA006_DUPLICATE, "Ja existe uma receita com este nome.");
         }
         recipe.updateDetails(
@@ -137,13 +144,45 @@ public class RecipeService {
             request.healthTags()
         );
         applyIngredientsStepsAndMacros(recipe, request);
+        applyDefaultCostIfMissing(recipe, request);
         audit.record(actor, "recipe.update", "Recipe", recipe.id());
         return recipe;
     }
 
     @Transactional
+    public Recipe createGenerated(
+        Long userId,
+        String name,
+        String description,
+        String mealTag,
+        Integer prepMinutes,
+        List<RecipeIngredientRequest> ingredientLines,
+        List<String> stepTexts
+    ) {
+        Recipe recipe = new Recipe(
+            name == null ? "Receita gerada" : name.trim(),
+            description,
+            mealTag,
+            null,
+            prepMinutes,
+            1,
+            null,
+            List.of()
+        );
+        recipe.replaceIngredients(resolveIngredientLines(ingredientLines));
+        recipe.replaceSteps(resolveSteps(stepTexts));
+        recipe.applyCalculatedMacros(macroCalculator.calculate(recipe.ingredients()));
+        recipe.applyEstimatedCost(costCalculator.calculate(recipe.ingredients()));
+        recipe.markAiGenerated(userId);
+        return recipes.save(recipe);
+    }
+
+    @Transactional
     public void delete(Long id, CurrentUser actor) {
         Recipe recipe = get(id);
+        if (mealPlanEntries.existsByRecipeId(id)) {
+            throw new ServiceException(ErrorCode.LSA026_RECIPE_IN_USE);
+        }
         recipes.delete(recipe);
         audit.record(actor, "recipe.delete", "Recipe", id, Map.of("name", recipe.name()));
     }
@@ -169,8 +208,32 @@ public class RecipeService {
     }
 
     private void applyIngredientsStepsAndMacros(Recipe recipe, RecipeRequest request) {
+        recipe.replaceIngredients(resolveIngredientLines(request.ingredients()));
+        recipe.replaceSteps(resolveSteps(request.steps().stream().map(RecipeStepRequest::text).toList()));
+
+        if (request.macrosOverride()) {
+            recipe.applyOverrideMacros(request.kcal(), request.proteinPct(), request.carbsPct(), request.fatPct(), request.fiberPct());
+        } else {
+            RecipeMacros macros = macroCalculator.calculate(recipe.ingredients());
+            recipe.applyCalculatedMacros(macros);
+        }
+    }
+
+    /**
+     * Quando o admin deixa "Custo estimado" em branco, usa por defeito a soma
+     * do custo dos ingredientes (mesmo calculo ja usado em
+     * {@link #createGenerated}) em vez de gravar {@code null}. Um valor
+     * indicado manualmente tem sempre prioridade.
+     */
+    private void applyDefaultCostIfMissing(Recipe recipe, RecipeRequest request) {
+        if (request.estimatedCostMt() == null) {
+            recipe.applyEstimatedCost(costCalculator.calculate(recipe.ingredients()));
+        }
+    }
+
+    private List<RecipeIngredient> resolveIngredientLines(List<RecipeIngredientRequest> ingredientLines) {
         List<RecipeIngredient> lines = new ArrayList<>();
-        for (RecipeIngredientRequest line : request.ingredients()) {
+        for (RecipeIngredientRequest line : ingredientLines) {
             Ingredient ingredient = ingredients.findById(line.ingredientId())
                 .orElseThrow(() -> new ServiceException(
                     ErrorCode.LSA005_NOT_FOUND,
@@ -178,20 +241,15 @@ public class RecipeService {
                 ));
             lines.add(new RecipeIngredient(ingredient, line.quantity(), line.unit()));
         }
-        recipe.replaceIngredients(lines);
+        return lines;
+    }
 
+    private List<RecipeStep> resolveSteps(List<String> stepTexts) {
         List<RecipeStep> steps = new ArrayList<>();
         int order = 1;
-        for (RecipeStepRequest step : request.steps()) {
-            steps.add(new RecipeStep(order++, step.text()));
+        for (String text : stepTexts) {
+            steps.add(new RecipeStep(order++, text));
         }
-        recipe.replaceSteps(steps);
-
-        if (request.macrosOverride()) {
-            recipe.applyOverrideMacros(request.kcal(), request.proteinPct(), request.carbsPct(), request.fatPct(), request.fiberPct());
-        } else {
-            RecipeMacros macros = macroCalculator.calculate(lines);
-            recipe.applyCalculatedMacros(macros);
-        }
+        return steps;
     }
 }

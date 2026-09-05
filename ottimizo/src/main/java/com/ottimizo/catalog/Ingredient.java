@@ -49,6 +49,9 @@ public class Ingredient {
     @Column(nullable = false)
     private boolean active = true;
 
+    @Column(name = "contains_gluten", nullable = false)
+    private boolean containsGluten = false;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -69,6 +72,32 @@ public class Ingredient {
         BigDecimal fiberPer100g,
         BigDecimal referencePriceMt
     ) {
+        this(
+            name,
+            category,
+            baseUnit,
+            kcalPer100g,
+            proteinPer100g,
+            carbsPer100g,
+            fatPer100g,
+            fiberPer100g,
+            referencePriceMt,
+            false
+        );
+    }
+
+    public Ingredient(
+        String name,
+        String category,
+        String baseUnit,
+        BigDecimal kcalPer100g,
+        BigDecimal proteinPer100g,
+        BigDecimal carbsPer100g,
+        BigDecimal fatPer100g,
+        BigDecimal fiberPer100g,
+        BigDecimal referencePriceMt,
+        boolean containsGluten
+    ) {
         this.name = name;
         this.category = category;
         this.baseUnit = baseUnit;
@@ -79,6 +108,7 @@ public class Ingredient {
         this.fiberPer100g = fiberPer100g == null ? BigDecimal.ZERO : fiberPer100g;
         this.referencePriceMt = referencePriceMt;
         this.active = true;
+        this.containsGluten = containsGluten;
     }
 
     public void update(
@@ -91,7 +121,8 @@ public class Ingredient {
         BigDecimal fatPer100g,
         BigDecimal fiberPer100g,
         BigDecimal referencePriceMt,
-        boolean active
+        boolean active,
+        boolean containsGluten
     ) {
         this.name = name;
         this.category = category;
@@ -103,6 +134,7 @@ public class Ingredient {
         this.fiberPer100g = fiberPer100g == null ? BigDecimal.ZERO : fiberPer100g;
         this.referencePriceMt = referencePriceMt;
         this.active = active;
+        this.containsGluten = containsGluten;
     }
 
     @PrePersist
@@ -159,6 +191,10 @@ public class Ingredient {
 
     public boolean active() {
         return active;
+    }
+
+    public boolean containsGluten() {
+        return containsGluten;
     }
 
     public OffsetDateTime createdAt() {

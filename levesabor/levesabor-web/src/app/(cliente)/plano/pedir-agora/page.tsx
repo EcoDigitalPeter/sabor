@@ -378,7 +378,7 @@ export default function PedirAgoraPage() {
 
   // phase === "result"
   const recipe = resultRecipe;
-  const photoSrc = resolveRecipePhoto(recipe?.imageUrl, recipe?.recipeId);
+  const photoSrc = resolveRecipePhoto(recipe?.imageUrl, recipe?.name);
   const costLabel = recipe?.estimatedCostMt != null ? `${recipe.estimatedCostMt} MT` : "—";
   const days = activePlanQuery.data?.days ?? [];
 

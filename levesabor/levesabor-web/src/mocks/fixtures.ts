@@ -702,6 +702,10 @@ export function getProfile(): Profile {
 
 // F1-CLI-01: mesmo vocabulário fechado usado nas healthTags das receitas — reaproveitado como
 // filtro por defeito do catálogo navegável (F1-CLI-08) e pré-filtro de geração/troca (FE-W03).
+// Espelha ottimizo/src/main/java/com/ottimizo/profile/ProfileService.DIETARY_PREFERENCES_VOCAB —
+// "sem_preferencia" fica de fora de propósito: é sentinela de UI, nunca chega ao backend real
+// (onboarding/perfil filtram-no antes do PUT /me/profile), por isso também não pode ser aceite
+// aqui, senão o mock deixa passar um payload que o backend real rejeitaria (LSA001_VALIDATION).
 const DIETARY_PREFERENCES_VOCAB = [
   "vegetariana",
   "vegan",
@@ -709,7 +713,6 @@ const DIETARY_PREFERENCES_VOCAB = [
   "sem_lactose",
   "alta_proteina",
   "baixo_calorico",
-  "sem_preferencia",
 ];
 
 export function updateProfile(patch: Profile): MockResult<Profile> {
@@ -1712,11 +1715,11 @@ export function exportLojaProducts(): string {
 }
 
 export const ADMIN_INGREDIENTS: Ingredient[] = [
-  { id: 9, name: "Farinha de milho (fuba)", category: "Cereais e Farinhas", baseUnit: "kg", kcalPer100g: 365, proteinPer100g: 9, carbsPer100g: 76, fatPer100g: 3.5, fiberPer100g: 7, referencePriceMt: 60, active: true },
-  { id: 19, name: "Arroz", category: "Cereais e Farinhas", baseUnit: "kg", kcalPer100g: 360, proteinPer100g: 7, carbsPer100g: 79, fatPer100g: 0.6, fiberPer100g: 1.3, referencePriceMt: 75, active: true },
-  { id: 14, name: "Feijão nhemba", category: "Leguminosas", baseUnit: "kg", kcalPer100g: 340, proteinPer100g: 24, carbsPer100g: 60, fatPer100g: 1.5, fiberPer100g: 15, referencePriceMt: 90, active: true },
-  { id: 21, name: "Peixe (garoupa)", category: "Proteína", baseUnit: "kg", kcalPer100g: 105, proteinPer100g: 21, carbsPer100g: 0, fatPer100g: 2, fiberPer100g: 0, referencePriceMt: 280, active: true },
-  { id: 23, name: "Frango", category: "Proteína", baseUnit: "kg", kcalPer100g: 165, proteinPer100g: 31, carbsPer100g: 0, fatPer100g: 3.6, fiberPer100g: 0, referencePriceMt: 220, active: true },
+  { id: 9, name: "Farinha de milho (fuba)", category: "Cereais e Farinhas", baseUnit: "kg", kcalPer100g: 365, proteinPer100g: 9, carbsPer100g: 76, fatPer100g: 3.5, fiberPer100g: 7, referencePriceMt: 60, active: true, containsGluten: false },
+  { id: 19, name: "Arroz", category: "Cereais e Farinhas", baseUnit: "kg", kcalPer100g: 360, proteinPer100g: 7, carbsPer100g: 79, fatPer100g: 0.6, fiberPer100g: 1.3, referencePriceMt: 75, active: true, containsGluten: false },
+  { id: 14, name: "Feijão nhemba", category: "Leguminosas", baseUnit: "kg", kcalPer100g: 340, proteinPer100g: 24, carbsPer100g: 60, fatPer100g: 1.5, fiberPer100g: 15, referencePriceMt: 90, active: true, containsGluten: false },
+  { id: 21, name: "Peixe (garoupa)", category: "Proteína", baseUnit: "kg", kcalPer100g: 105, proteinPer100g: 21, carbsPer100g: 0, fatPer100g: 2, fiberPer100g: 0, referencePriceMt: 280, active: true, containsGluten: false },
+  { id: 23, name: "Frango", category: "Proteína", baseUnit: "kg", kcalPer100g: 165, proteinPer100g: 31, carbsPer100g: 0, fatPer100g: 3.6, fiberPer100g: 0, referencePriceMt: 220, active: true, containsGluten: false },
 ];
 
 function toAdminRecipe(

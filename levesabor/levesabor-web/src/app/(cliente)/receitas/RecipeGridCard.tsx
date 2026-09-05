@@ -17,7 +17,7 @@ export type RecipeGridCardProps = {
 };
 
 export function RecipeGridCard({ recipe, onClick }: RecipeGridCardProps) {
-  const photoSrc = resolveRecipePhoto(recipe.imageUrl, recipe.id);
+  const photoSrc = resolveRecipePhoto(recipe.imageUrl, recipe.name);
   const name = recipe.name ?? "Receita";
 
   return (

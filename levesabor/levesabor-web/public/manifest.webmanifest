@@ -6,7 +6,7 @@
   "start_url": "/plano",
   "display": "standalone",
   "background_color": "#F6ECDC",
-  "theme_color": "#C43E1C",
+  "theme_color": "#C03D1B",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },

@@ -6,8 +6,8 @@ import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
 
 public record RecipeIngredientRequest(
-    @NotNull Long ingredientId,
-    @NotNull @Positive BigDecimal quantity,
-    @NotBlank String unit
+    @NotNull(message = "Indique o ingrediente.") Long ingredientId,
+    @NotNull(message = "Indique a quantidade.") @Positive(message = "A quantidade deve ser superior a 0.") BigDecimal quantity,
+    @NotBlank(message = "Indique a unidade do ingrediente.") String unit
 ) {
 }

@@ -4,6 +4,7 @@
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
+import { applySimpleFieldErrors, resolveApiFieldErrors } from "@/lib/formErrors";
 import {
   useCreateIngredient,
   useUpdateIngredient,
@@ -25,7 +26,20 @@ export type IngredientSheetProps = {
   ingredient?: Ingredient | null;
 };
 
-type FormErrors = Partial<Record<"name" | "category" | "baseUnit" | "kcalPer100g", string>>;
+type FormErrors = Partial<
+  Record<
+    | "name"
+    | "category"
+    | "baseUnit"
+    | "kcalPer100g"
+    | "proteinPer100g"
+    | "carbsPer100g"
+    | "fatPer100g"
+    | "fiberPer100g"
+    | "referencePriceMt",
+    string
+  >
+>;
 
 function toFieldValue(value: number | null | undefined): string {
   return value == null ? "" : String(value);
@@ -56,6 +70,7 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
   const [fiberPer100g, setFiberPer100g] = useState("");
   const [referencePriceMt, setReferencePriceMt] = useState("");
   const [active, setActive] = useState(true);
+  const [containsGluten, setContainsGluten] = useState(false);
   const [errors, setErrors] = useState<FormErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -73,6 +88,7 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
     setFiberPer100g(toFieldValue(ingredient?.fiberPer100g));
     setReferencePriceMt(toFieldValue(ingredient?.referencePriceMt));
     setActive(ingredient?.active ?? true);
+    setContainsGluten(ingredient?.containsGluten ?? false);
     setErrors({});
     setSubmitError(null);
   }, [open, ingredient]);
@@ -117,6 +133,7 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
       fiberPer100g: parseOptionalNumber(fiberPer100g) ?? 0,
       referencePriceMt: parseOptionalNumber(referencePriceMt) ?? null,
       active,
+      containsGluten,
     };
 
     setSubmitError(null);
@@ -126,6 +143,26 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
         onClose();
       },
       onError: (error) => {
+        if (error instanceof ApiError && error.fieldErrors?.length) {
+          const resolved = resolveApiFieldErrors(error.fieldErrors);
+          setErrors((current) => applySimpleFieldErrors(resolved, current));
+          const fieldToId: Record<string, string> = {
+            name: nameId,
+            category: categoryId,
+            baseUnit: unitId,
+            kcalPer100g: kcalId,
+            proteinPer100g: proteinId,
+            carbsPer100g: carbsId,
+            fatPer100g: fatId,
+            fiberPer100g: fiberId,
+            referencePriceMt: priceId,
+          };
+          const firstField = resolved.find((item) => item.simpleField && fieldToId[item.simpleField]);
+          if (firstField?.simpleField) {
+            document.getElementById(fieldToId[firstField.simpleField])?.focus();
+          }
+          return;
+        }
         setSubmitError(
           error instanceof ApiError ? error.message : "Não foi possível guardar o ingrediente. Tenta novamente.",
         );
@@ -198,7 +235,7 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
             />
           </FormField>
 
-          <FormField label="Preço de referência (MT)" htmlFor={priceId} hint="Opcional.">
+          <FormField label="Preço de referência (MT)" htmlFor={priceId} hint="Opcional." error={errors.referencePriceMt}>
             <Input
               id={priceId}
               type="number"
@@ -206,13 +243,14 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
               min={0}
               step="any"
               value={referencePriceMt}
+              error={!!errors.referencePriceMt}
               onChange={(event) => setReferencePriceMt(event.target.value)}
             />
           </FormField>
         </div>
 
         <div className={styles.rowThree}>
-          <FormField label="Proteína /100g" htmlFor={proteinId}>
+          <FormField label="Proteína /100g" htmlFor={proteinId} error={errors.proteinPer100g}>
             <Input
               id={proteinId}
               type="number"
@@ -220,10 +258,11 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
               min={0}
               step="any"
               value={proteinPer100g}
+              error={!!errors.proteinPer100g}
               onChange={(event) => setProteinPer100g(event.target.value)}
             />
           </FormField>
-          <FormField label="Carbs /100g" htmlFor={carbsId}>
+          <FormField label="Carbs /100g" htmlFor={carbsId} error={errors.carbsPer100g}>
             <Input
               id={carbsId}
               type="number"
@@ -231,10 +270,11 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
               min={0}
               step="any"
               value={carbsPer100g}
+              error={!!errors.carbsPer100g}
               onChange={(event) => setCarbsPer100g(event.target.value)}
             />
           </FormField>
-          <FormField label="Gordura /100g" htmlFor={fatId}>
+          <FormField label="Gordura /100g" htmlFor={fatId} error={errors.fatPer100g}>
             <Input
               id={fatId}
               type="number"
@@ -242,10 +282,11 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
               min={0}
               step="any"
               value={fatPer100g}
+              error={!!errors.fatPer100g}
               onChange={(event) => setFatPer100g(event.target.value)}
             />
           </FormField>
-          <FormField label="Fibra /100g" htmlFor={fiberId}>
+          <FormField label="Fibra /100g" htmlFor={fiberId} error={errors.fiberPer100g}>
             <Input
               id={fiberId}
               type="number"
@@ -253,6 +294,7 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
               min={0}
               step="any"
               value={fiberPer100g}
+              error={!!errors.fiberPer100g}
               onChange={(event) => setFiberPer100g(event.target.value)}
             />
           </FormField>
@@ -262,6 +304,12 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
           label="Ativo (disponível para usar em receitas novas)"
           checked={active}
           onChange={(event) => setActive(event.target.checked)}
+        />
+
+        <Checkbox
+          label="Contém glúten"
+          checked={containsGluten}
+          onChange={(event) => setContainsGluten(event.target.checked)}
         />
 
         {submitError ? (

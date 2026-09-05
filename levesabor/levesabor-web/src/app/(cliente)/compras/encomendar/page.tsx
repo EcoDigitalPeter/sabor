@@ -10,7 +10,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ApiError } from "@/lib/api";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { api, ApiError, queryClient } from "@/lib/api";
 import type { components } from "@/types/api";
 import { useShoppingList } from "@/hooks/useShoppingList";
 import { useActiveStores, useCreateOrder, type Order, type OrderRequest } from "@/hooks/useOrders";
@@ -28,8 +29,13 @@ import { useToast } from "@/components/ui/Toast";
 import styles from "./page.module.css";
 
 type ShoppingListItem = components["schemas"]["ShoppingListItem"];
+type Profile = components["schemas"]["Profile"];
 
 const MAX_NOTE_LENGTH = 140;
+// Mesmos limites da secção "Zona para compras" em perfil/page.tsx — mantém consistência
+// entre os dois sítios onde este dado pode ser editado.
+const MAX_LOCATION_LENGTH = 80;
+const MAX_NEIGHBORHOOD_LENGTH = 120;
 
 function parseQuantity(raw: string): number {
   const parsed = Number.parseFloat(raw.replace(",", "."));
@@ -43,6 +49,56 @@ export default function EncomendarPage() {
   const storesQuery = useActiveStores();
   const shoppingListQuery = useShoppingList();
   const createOrder = useCreateOrder();
+
+  // Mesmo padrão de perfil/page.tsx (useQuery inline, sem hook partilhado) — só para saber se
+  // a "Zona para compras" já está definida antes de mostrar a lista de lojas.
+  const profileQuery = useQuery<Profile, Error>({
+    queryKey: ["profile"],
+    queryFn: () => api<Profile>("/me/profile"),
+    retry: false,
+  });
+  const profile = profileQuery.data;
+  const hasShoppingZone = !!(profile?.shoppingProvince || profile?.shoppingCity || profile?.shoppingNeighborhood);
+
+  const [zoneProvince, setZoneProvince] = useState("");
+  const [zoneCity, setZoneCity] = useState("");
+  const [zoneNeighborhood, setZoneNeighborhood] = useState("");
+  const [zoneError, setZoneError] = useState<string | undefined>(undefined);
+
+  const saveZoneMutation = useMutation<Profile, Error, Profile>({
+    mutationFn: (patch) => api<Profile>("/me/profile", { method: "PUT", body: JSON.stringify(patch) }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["profile"], data);
+      queryClient.invalidateQueries({ queryKey: ["stores"] });
+    },
+  });
+
+  function handleSaveZone() {
+    const province = zoneProvince.trim();
+    const city = zoneCity.trim();
+    const neighborhood = zoneNeighborhood.trim();
+
+    if (!province || !city || !neighborhood) {
+      setZoneError("Preenche a província, a cidade e o bairro/zona.");
+      return;
+    }
+    if (province.length > MAX_LOCATION_LENGTH || city.length > MAX_LOCATION_LENGTH) {
+      setZoneError(`Província e cidade devem ter no máximo ${MAX_LOCATION_LENGTH} caracteres.`);
+      return;
+    }
+    if (neighborhood.length > MAX_NEIGHBORHOOD_LENGTH) {
+      setZoneError(`O bairro ou zona deve ter no máximo ${MAX_NEIGHBORHOOD_LENGTH} caracteres.`);
+      return;
+    }
+
+    setZoneError(undefined);
+    saveZoneMutation.mutate({
+      ...profile,
+      shoppingProvince: province,
+      shoppingCity: city,
+      shoppingNeighborhood: neighborhood,
+    });
+  }
 
   const [stepIndex, setStepIndex] = useState(0);
   const [storeId, setStoreId] = useState<number | null>(null);
@@ -137,7 +193,7 @@ export default function EncomendarPage() {
     );
   }
 
-  if (storesQuery.isLoading || shoppingListQuery.isLoading) {
+  if (storesQuery.isLoading || shoppingListQuery.isLoading || profileQuery.isLoading) {
     return (
       <main className={styles.main}>
         <Skeleton variant="text" width="55%" height="22px" className={styles.skeletonTitle} />
@@ -197,7 +253,57 @@ export default function EncomendarPage() {
       content: (
         <div className={styles.step}>
           <h1 className={styles.question}>Escolhe a loja</h1>
-          {stores.length === 0 ? (
+          {!hasShoppingZone ? (
+            <div className={styles.zoneForm}>
+              <p className={styles.hint}>
+                Para te mostrarmos as lojas mais próximas, diz-nos onde fazes compras habitualmente.
+              </p>
+              <FormField label="Província" htmlFor="zona-provincia" required>
+                <Input
+                  id="zona-provincia"
+                  type="text"
+                  value={zoneProvince}
+                  maxLength={MAX_LOCATION_LENGTH}
+                  disabled={saveZoneMutation.isPending}
+                  onChange={(event) => setZoneProvince(event.target.value)}
+                />
+              </FormField>
+              <FormField label="Cidade" htmlFor="zona-cidade" required>
+                <Input
+                  id="zona-cidade"
+                  type="text"
+                  value={zoneCity}
+                  maxLength={MAX_LOCATION_LENGTH}
+                  disabled={saveZoneMutation.isPending}
+                  onChange={(event) => setZoneCity(event.target.value)}
+                />
+              </FormField>
+              <FormField label="Bairro ou zona" htmlFor="zona-bairro" required>
+                <Input
+                  id="zona-bairro"
+                  type="text"
+                  value={zoneNeighborhood}
+                  maxLength={MAX_NEIGHBORHOOD_LENGTH}
+                  disabled={saveZoneMutation.isPending}
+                  onChange={(event) => setZoneNeighborhood(event.target.value)}
+                />
+              </FormField>
+              {zoneError ? (
+                <p role="alert" className={styles.submitError}>
+                  {zoneError}
+                </p>
+              ) : null}
+              <Button
+                type="button"
+                variant="primary"
+                loading={saveZoneMutation.isPending}
+                disabled={saveZoneMutation.isPending}
+                onClick={handleSaveZone}
+              >
+                Guardar e ver lojas
+              </Button>
+            </div>
+          ) : stores.length === 0 ? (
             <EmptyState
               title="Sem lojas disponíveis"
               description="De momento não há lojas parceiras ativas para encomendas. Tenta novamente mais tarde."

@@ -6,20 +6,20 @@
   --cream-card-alt: #FBF5EA;
   --ink: #241A14;
   --ink-soft: #2F231B;
-  --terracotta: #C43E1C;
+  --terracotta: #C03D1B; /* FE Task-0: escurecido de #C43E1C p/ AA 4.5:1 sobre --cream (era 4.43:1) */
   --terracotta-dark: #A63417;
   --amber: #E3A72E;
   --amber-soft: #F0BC55;
   --forest: #45614A;
   --clay: #5B4A3A;
-  --clay-soft: #8A7A65;
+  --clay-soft: #82735F; /* FE Task-0: escurecido de #8A7A65 p/ AA 4.5:1 sobre --cream-card (era 4.16:1) */
   --tan: #E7C9A0;
   --muted-on-dark: #B8A88F;
   --muted-on-dark-2: #C9BBA4;
   --error: var(--terracotta);
 
   /* Anel de macros — ordem fixa: proteína → carbs → gordura → fibra */
-  --macro-proteina: #C43E1C;
+  --macro-proteina: #C03D1B; /* FE Task-0: mantido em sincronia com --terracotta */
   --macro-carbs: #E3A72E;
   --macro-gordura: #E7C9A0;
   --macro-fibra: #45614A;

@@ -42,25 +42,32 @@ public class UserRegistrationService {
         String email = requireEmail(jwt);
         String name = resolveName(request, jwt, email);
 
-        AppUser created = createOrFetch(authUserId, name, email);
-        auditService.record((Long) null, "UTILIZADOR_REGISTADO", "user", created.id(), Map.of("email", email));
-        return new RegistrationResult(AppUserResponse.from(created), true);
+        CreatedUser created = createOrFetch(authUserId, name, email);
+        if (created.created()) {
+            auditService.record((Long) null, "UTILIZADOR_REGISTADO", "user", created.user().id(), Map.of("email", email));
+        }
+        return new RegistrationResult(AppUserResponse.from(created.user()), created.created());
     }
 
     /**
      * Cria o {@link AppUser}; se, entretanto, outro pedido concorrente (ex.
-     * duplo-clique, retry de rede) tiver criado o mesmo registo primeiro, a
-     * unique constraint em {@code auth_user_id} falha aqui — nesse caso
-     * devolve-se o registo que ja existe em vez de propagar o erro, para o
-     * bootstrap se manter idempotente mesmo sob concorrencia.
+     * duplo-clique, retry de rede) tiver criado o mesmo registo primeiro, o
+     * {@code on conflict} evita uma exception de flush do Hibernate e permite
+     * reler o registo com a sessao JPA ainda limpa.
      */
-    private AppUser createOrFetch(UUID authUserId, String name, String email) {
+    private CreatedUser createOrFetch(UUID authUserId, String name, String email) {
+        int inserted;
         try {
-            return users.save(new AppUser(authUserId, name, email, Role.CLIENTE));
+            inserted = users.insertClienteIfAuthUserIdAbsent(authUserId, name, email, Role.CLIENTE.name());
         } catch (DataIntegrityViolationException ex) {
-            return users.findByAuthUserId(authUserId)
-                .orElseThrow(() -> new ServiceException(ErrorCode.LSA006_DUPLICATE, "Email ja associado a outra conta."));
+            throw new ServiceException(ErrorCode.LSA006_DUPLICATE, "Email ja associado a outra conta.");
         }
+        AppUser user = users.findByAuthUserId(authUserId)
+            .orElseThrow(() -> new ServiceException(ErrorCode.LSA006_DUPLICATE, "Email ja associado a outra conta."));
+        return new CreatedUser(user, inserted == 1);
+    }
+
+    private record CreatedUser(AppUser user, boolean created) {
     }
 
     private UUID authUserId(Jwt jwt) {
