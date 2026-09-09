@@ -721,6 +721,7 @@ public class AiMealPlanService {
         }
 
         int minPerTag = minRecipesPerTag(days);
+        List<GeneratedRecipeDraft> bestDrafts = List.of();
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
@@ -732,32 +733,63 @@ public class AiMealPlanService {
                     .content();
                 JsonNode parsed = objectMapper.readTree(answer);
                 List<GeneratedRecipeDraft> drafts = parseGeneratedPool(parsed, eligibleIngredientIds);
-                if (!drafts.isEmpty()) {
-                    List<Recipe> generated = drafts.stream()
-                        .map(draft -> recipeService.createGenerated(
-                            userId,
-                            draft.name(),
-                            draft.description(),
-                            draft.mealTag(),
-                            draft.prepMinutes(),
-                            draft.ingredients(),
-                            draft.steps()
-                        ))
-                        .toList();
-                    log.info("Geracao de plano: IA compos pool semanal com {} receitas na tentativa {}/{}",
-                        generated.size(), attempt, MAX_ATTEMPTS);
-                    return generated;
+                if (drafts.size() > bestDrafts.size()) {
+                    bestDrafts = drafts;
                 }
-                log.warn("Geracao de plano: tentativa {}/{} devolveu pool invalido ou ingredientes fora da paleta: {}",
-                    attempt, MAX_ATTEMPTS, answer);
+                if (!drafts.isEmpty() && hasSufficientVariety(drafts, slots, minPerTag)) {
+                    log.info("Geracao de plano: IA compos pool semanal com variedade suficiente ({} receitas) na tentativa {}/{}",
+                        drafts.size(), attempt, MAX_ATTEMPTS);
+                    return persistDrafts(userId, drafts);
+                }
+                log.warn("Geracao de plano: tentativa {}/{} devolveu pool sem variedade minima ({} por refeicao): {}",
+                    attempt, MAX_ATTEMPTS, minPerTag, answer);
             } catch (Exception ex) {
                 log.warn("Geracao de plano: tentativa {}/{} de composicao do pool semanal falhou: {}",
                     attempt, MAX_ATTEMPTS, ex.toString(), ex);
             }
         }
 
+        if (!bestDrafts.isEmpty()) {
+            log.warn("Geracao de plano: pool semanal nao atingiu variedade minima ({} por refeicao) apos {} tentativas, "
+                    + "a usar o melhor conjunto obtido ({} receitas)",
+                minPerTag, MAX_ATTEMPTS, bestDrafts.size());
+            return persistDrafts(userId, bestDrafts);
+        }
+
         log.warn("Geracao de plano: pool semanal nao foi composto, a usar fallback do catalogo publicado");
         return List.of();
+    }
+
+    private List<Recipe> persistDrafts(Long userId, List<GeneratedRecipeDraft> drafts) {
+        return drafts.stream()
+            .map(draft -> recipeService.createGenerated(
+                userId,
+                draft.name(),
+                draft.description(),
+                draft.mealTag(),
+                draft.prepMinutes(),
+                draft.ingredients(),
+                draft.steps()
+            ))
+            .toList();
+    }
+
+    /**
+     * Verdadeiro so' se, para CADA slot pedido, existirem pelo menos
+     * minPerTag receitas no pool cujo mealTag corresponda a esse slot --
+     * garante que normalizeAssignment tera' opcoes suficientes para nao
+     * repetir a mesma receita mais de minPerTag vezes nessa refeicao.
+     */
+    private boolean hasSufficientVariety(List<GeneratedRecipeDraft> drafts, List<MealSlot> slots, int minPerTag) {
+        Map<MealSlot, Long> countBySlot = new HashMap<>();
+        for (GeneratedRecipeDraft draft : drafts) {
+            for (MealSlot slot : slots) {
+                if (matchesMealSlotTag(draft.mealTag(), slot)) {
+                    countBySlot.merge(slot, 1L, Long::sum);
+                }
+            }
+        }
+        return slots.stream().allMatch(slot -> countBySlot.getOrDefault(slot, 0L) >= minPerTag);
     }
 
     private Map<Integer, Map<MealSlot, Long>> requestAssignmentFromAiOrFallback(
@@ -972,10 +1004,14 @@ public class AiMealPlanService {
     }
 
     private boolean matchesMealSlot(Recipe recipe, MealSlot mealSlot) {
-        if (mealSlot == null || recipe.mealTag() == null) {
+        return matchesMealSlotTag(recipe.mealTag(), mealSlot);
+    }
+
+    private boolean matchesMealSlotTag(String mealTag, MealSlot mealSlot) {
+        if (mealSlot == null || mealTag == null) {
             return false;
         }
-        return normalizeForMealSlotMatch(recipe.mealTag()).equals(normalizeForMealSlotMatch(mealSlot.name()));
+        return normalizeForMealSlotMatch(mealTag).equals(normalizeForMealSlotMatch(mealSlot.name()));
     }
 
     private String normalizeForMealSlotMatch(String value) {

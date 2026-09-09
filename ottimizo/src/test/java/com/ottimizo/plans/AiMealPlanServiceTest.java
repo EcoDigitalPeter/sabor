@@ -549,6 +549,102 @@ class AiMealPlanServiceTest {
             .allMatch(id -> id.equals(52L));
     }
 
+    @Test
+    void generateAsync_poolNuncaAtingeVariedadeMinima_usaOMelhorConjuntoObtidoAposEsgotarTentativas() {
+        CurrentUser actor = clientUser(USER_ID);
+        ClientProfile profile = completeProfile(USER_ID, 2); // PEQUENO_ALMOCO, ALMOCO
+        when(clientProfiles.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
+        when(mealGenerations.existsByUserIdAndKindAndStatus(any(), any(), any())).thenReturn(false);
+        when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
+        when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+            .thenReturn(List.of(recipeWithKcal(10L, 400, "almoco")));
+        when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L)));
+        when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+
+        String tentativaFraca = """
+            {"recipes":[
+              {"name":"Papas de aveia","description":"d","mealTag":"pequeno-almoco","prepMinutes":10,
+               "ingredients":[{"ingredientId":7,"quantity":80,"unit":"g"}],"steps":["s"]}
+            ]}
+            """;
+        String tentativaMelhor = """
+            {"recipes":[
+              {"name":"Papas de aveia","description":"d","mealTag":"pequeno-almoco","prepMinutes":10,
+               "ingredients":[{"ingredientId":7,"quantity":80,"unit":"g"}],"steps":["s"]},
+              {"name":"Omelete com legumes","description":"d","mealTag":"pequeno-almoco","prepMinutes":10,
+               "ingredients":[{"ingredientId":7,"quantity":90,"unit":"g"}],"steps":["s"]},
+              {"name":"Arroz com feijao","description":"d","mealTag":"almoco","prepMinutes":25,
+               "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],"steps":["s"]}
+            ]}
+            """;
+        when(callResponseSpec.content()).thenReturn(tentativaFraca, tentativaMelhor);
+
+        java.util.concurrent.atomic.AtomicLong nextRecipeId = new java.util.concurrent.atomic.AtomicLong(80L);
+        when(recipeService.createGenerated(eq(USER_ID), anyString(), anyString(), anyString(), any(), any(), any()))
+            .thenAnswer(inv -> recipeWithKcal(nextRecipeId.getAndIncrement(), 400, inv.getArgument(3)));
+
+        service.requestGeneration(actor);
+
+        verify(callResponseSpec, times(2)).content(); // MAX_ATTEMPTS = 2, nenhuma tentativa atinge a variedade minima (3 por refeicao)
+        verify(recipeService, times(3)).createGenerated(eq(USER_ID), anyString(), anyString(), anyString(), any(), any(), any());
+        assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
+    }
+
+    @Test
+    void generateAsync_poolComVariedadeSuficienteNaPrimeiraTentativa_naoRepeteChamadaAI() {
+        CurrentUser actor = clientUser(USER_ID);
+        ClientProfile profile = completeProfile(USER_ID, 2); // PEQUENO_ALMOCO, ALMOCO
+        when(clientProfiles.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
+        when(mealGenerations.existsByUserIdAndKindAndStatus(any(), any(), any())).thenReturn(false);
+        when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
+        when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+            .thenReturn(List.of(recipeWithKcal(10L, 400, "almoco")));
+        when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L)));
+        when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn("""
+            {"recipes":[
+              {"name":"Papas de aveia","description":"d","mealTag":"pequeno-almoco","prepMinutes":10,
+               "ingredients":[{"ingredientId":7,"quantity":80,"unit":"g"}],"steps":["s"]},
+              {"name":"Omelete com legumes","description":"d","mealTag":"pequeno-almoco","prepMinutes":10,
+               "ingredients":[{"ingredientId":7,"quantity":90,"unit":"g"}],"steps":["s"]},
+              {"name":"Papaia com iogurte","description":"d","mealTag":"pequeno-almoco","prepMinutes":5,
+               "ingredients":[{"ingredientId":7,"quantity":100,"unit":"g"}],"steps":["s"]},
+              {"name":"Arroz com feijao","description":"d","mealTag":"almoco","prepMinutes":25,
+               "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],"steps":["s"]},
+              {"name":"Frango grelhado com legumes","description":"d","mealTag":"almoco","prepMinutes":30,
+               "ingredients":[{"ingredientId":7,"quantity":180,"unit":"g"}],"steps":["s"]},
+              {"name":"Peixe assado com batata-doce","description":"d","mealTag":"almoco","prepMinutes":35,
+               "ingredients":[{"ingredientId":7,"quantity":170,"unit":"g"}],"steps":["s"]}
+            ]}
+            """);
+
+        java.util.concurrent.atomic.AtomicLong nextRecipeId = new java.util.concurrent.atomic.AtomicLong(80L);
+        when(recipeService.createGenerated(eq(USER_ID), anyString(), anyString(), anyString(), any(), any(), any()))
+            .thenAnswer(inv -> recipeWithKcal(nextRecipeId.getAndIncrement(), 400, inv.getArgument(3)));
+
+        service.requestGeneration(actor);
+
+        verify(callResponseSpec, times(1)).content(); // ja suficiente na 1a tentativa -- nao gasta a 2a
+        verify(recipeService, times(6)).createGenerated(eq(USER_ID), anyString(), anyString(), anyString(), any(), any(), any());
+        assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
+    }
+
     // ---- fixtures -----------------------------------------------------------
 
     private CurrentUser clientUser(Long id) {
