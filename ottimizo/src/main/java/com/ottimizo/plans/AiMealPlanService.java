@@ -200,6 +200,48 @@ public class AiMealPlanService {
         }
         """;
 
+    /**
+     * Regras de composicao das refeicoes (feedback de nutricao, 2026-09-07).
+     * Sao faixas de referencia, nao obrigatorias -- a IA deve priorizar
+     * seguranca/restricoes, objectivo do cliente e equilibrio/variedade em
+     * vez de bater percentagens ao milimetro. Usada so' nos dois pontos onde
+     * a IA compoe receitas de raiz ({@link #weeklyPoolSystemPrompt()} aqui e
+     * {@code AdHocRecipeService.systemPrompt()}) -- o prompt de selecao de
+     * {@link #systemPrompt()} so' escolhe entre receitas ja existentes, por
+     * isso recebe apenas a nota de prioridade/variedade, nao as faixas de
+     * macros por refeicao.
+     */
+    private static final String MEAL_COMPOSITION_RULES = """
+        Regras de composicao por refeicao (mealTag), como referencia, nao regra absoluta:
+        - pequeno_almoco (~20-25% da energia diaria): proteina 20-30%, carboidratos 40-55%,
+          gordura 25-35%; incluir fruta e/ou vegetais quando fizer sentido, e fibra; pelo menos
+          2 grupos alimentares, idealmente 3; nunca so' carboidrato/acucar (ex: ovos+pao integral+
+          fruta, aveia+leite/iogurte+fruta, batata-doce+ovo+abacate).
+        - almoco (~30-35% da energia diaria): refeicao completa; visualmente ~50% vegetais/legumes,
+          25% proteina, 25% carboidrato; energia aproximada proteina 20-30%, carboidratos 40-55%,
+          gordura 25-35%; ajusta ao objectivo (ex: actividade fisica intensa vs sedentario nao
+          levam a mesma composicao).
+        - jantar (~25-30% da energia diaria): refeicao completa e equilibrada, geralmente mais leve
+          que o almoco mas nunca insuficiente; visualmente ~40-50% vegetais/legumes, 25-30%
+          proteina, 20-30% carboidrato; nao assumas por defeito menos carboidratos/calorias que o
+          almoco. Sopa so' e' refeicao completa se tiver vegetais+proteina+fonte de carboidrato;
+          senao acrescenta acompanhamento de proteina/carboidrato ou trata como entrada.
+        - lanche (~10-15% da energia diaria no total, distribuido pelos lanches do dia): combina
+          normalmente 2 componentes (proteina+fruta, fruta+gordura saudavel, carboidrato+proteina;
+          ex: fruta+iogurte, banana+aveia, pao integral+ovo); nao criar lanches grandes que
+          concorram com almoco/jantar; varia entre lanches ao longo da semana.
+        Distribuicao diaria de referencia: carboidratos 45-55%, proteina 20-30%, gordura 25-35% --
+        ajusta ao objectivo (ganho de massa/performance sobe prioridade da proteina e energia;
+        emagrecimento prioriza saciedade/densidade nutricional/vegetais sem eliminar carboidratos).
+        Variedade: evita repetir excessivamente frango/peixe/arroz/batata/tomate/cenoura/couve;
+        alterna proteinas, cortes, peixes, ovos, leguminosas, cereais, tuberculos, vegetais, frutas
+        e lacticinios quando houver alternativa compativel na paleta de ingredientes recebida.
+        Prioridade (mais para menos importante): 1) seguranca/restricoes/alergias, 2) objectivo do
+        cliente, 3) numero de pessoas, 4) equilibrio nutricional, 5) variedade, 6) disponibilidade
+        na paleta recebida, 7) sabor/combinacao. Nao componhas so' para bater percentagens -- o
+        resultado deve parecer uma refeicao que uma familia realmente gostaria de comer.
+        """;
+
     private final MealGenerationRepository mealGenerations;
     private final MealPlanRepository mealPlans;
     private final MealPlanDayRepository mealPlanDays;
@@ -937,6 +979,10 @@ public class AiMealPlanService {
             elegiveis fornecida -- essa lista e' o catalogo real, ja registado pelo admin.
             Usa apenas os ids recebidos - nunca inventes um recipeId novo nem uma receita nova.
             Varia as escolhas ao longo do mes sempre que possivel; repetir e aceitavel se o catalogo for pequeno.
+            Nao escolhas so' pelas percentagens nutricionais -- prioridade: 1) seguranca/restricoes/alergias,
+            2) objectivo do cliente, 3) numero de pessoas, 4) equilibrio nutricional, 5) variedade
+            (evita repetir excessivamente frango/peixe/arroz/batata/tomate/cenoura/couve quando houver
+            alternativa no catalogo), 6) disponibilidade no catalogo, 7) sabor/combinacao.
             Responde APENAS com JSON, sem texto a volta, no formato:
             {"days":[{"day":1,"meals":[{"mealSlot":"PEQUENO_ALMOCO","recipeId":12}]}]}
             """;
@@ -949,11 +995,14 @@ public class AiMealPlanService {
             Usa apenas os ingredientId da paleta de ingredientes elegiveis recebida; nunca inventes
             ingrediente, nutricao, macros nem ingredientId fora dessa lista. As receitas elegiveis
             recebidas sao apenas inspiracao de estilo e tags, nao sao para escolher por id.
+
+            %s
+
             Responde APENAS com JSON, sem texto a volta, no formato:
             {"recipes":[{"name":"...","description":"...","mealTag":"almoco","prepMinutes":20,
               "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],
               "steps":["...","..."]}]}
-            """;
+            """.formatted(MEAL_COMPOSITION_RULES);
     }
 
     private String userPrompt(ClientProfile profile, List<Recipe> eligible, int days, List<MealSlot> slots) {
