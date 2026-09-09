@@ -1027,7 +1027,8 @@ public class AiMealPlanService {
             Para cada dia do mes e cada refeicao do dia, escolhe UM recipeId da lista de receitas
             elegiveis fornecida -- essa lista e' o catalogo real, ja registado pelo admin.
             Usa apenas os ids recebidos - nunca inventes um recipeId novo nem uma receita nova.
-            Varia as escolhas ao longo do mes sempre que possivel; repetir e aceitavel se o catalogo for pequeno.
+            Varia as escolhas ao longo do mes; so' repete uma receita quando rigorosamente nao houver outra
+            alternativa elegivel compativel com essa refeicao.
             Nao escolhas so' pelas percentagens nutricionais -- prioridade: 1) seguranca/restricoes/alergias,
             2) objectivo do cliente, 3) numero de pessoas, 4) equilibrio nutricional, 5) variedade
             (evita repetir excessivamente frango/peixe/arroz/batata/tomate/cenoura/couve quando houver

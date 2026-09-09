@@ -645,6 +645,34 @@ class AiMealPlanServiceTest {
         assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
     }
 
+    @Test
+    void generateAsync_promptDeSelecaoDoCatalogo_naoAutorizaRepeticaoPorCatalogoPequeno() {
+        CurrentUser actor = clientUser(USER_ID);
+        ClientProfile profile = completeProfile(USER_ID, 2);
+        when(clientProfiles.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
+        when(mealGenerations.existsByUserIdAndKindAndStatus(any(), any(), any())).thenReturn(false);
+        when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
+        when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(recipeCatalogService.eligibleFor(any(), any(), any())).thenReturn(List.of(recipeWithKcal(1L, 500)));
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenThrow(new RuntimeException("IA indisponivel"));
+
+        service.requestGeneration(actor);
+
+        var systemCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(requestSpec, org.mockito.Mockito.atLeastOnce()).system(systemCaptor.capture());
+        assertThat(systemCaptor.getAllValues())
+            .anyMatch(prompt -> prompt.contains("so' repete uma receita quando rigorosamente nao houver"));
+        assertThat(systemCaptor.getAllValues())
+            .noneMatch(prompt -> prompt.contains("repetir e aceitavel se o catalogo for pequeno"));
+    }
+
     // ---- fixtures -----------------------------------------------------------
 
     private CurrentUser clientUser(Long id) {
