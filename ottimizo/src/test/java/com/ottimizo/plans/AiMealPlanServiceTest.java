@@ -599,6 +599,49 @@ class AiMealPlanServiceTest {
     }
 
     @Test
+    void generateAsync_persistenciaDoMelhorPoolFalha_caiParaFallbackDoCatalogoEMarcaReady() {
+        CurrentUser actor = clientUser(USER_ID);
+        ClientProfile profile = completeProfile(USER_ID, 2); // PEQUENO_ALMOCO, ALMOCO
+        when(clientProfiles.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
+        when(mealGenerations.existsByUserIdAndKindAndStatus(any(), any(), any())).thenReturn(false);
+        when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
+        when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+            .thenReturn(List.of(recipeWithKcal(10L, 400, "almoco")));
+        when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L)));
+        when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+
+        // Pool fraco (1 receita so' para pequeno-almoco, nenhuma para almoco) -- nunca atinge
+        // hasSufficientVariety (minPerTag=3) nas MAX_ATTEMPTS tentativas do pool, e por nao
+        // estar no formato {"days":[...]} tambem falha a validacao estrutural na chamada de
+        // selecao por catalogo, caindo no fallback deterministico do catalogo.
+        when(callResponseSpec.content()).thenReturn("""
+            {"recipes":[
+              {"name":"Papas de aveia","description":"d","mealTag":"pequeno-almoco","prepMinutes":10,
+               "ingredients":[{"ingredientId":7,"quantity":80,"unit":"g"}],"steps":["s"]}
+            ]}
+            """);
+
+        // Falha de persistencia no unico draft do "melhor conjunto obtido" apos esgotar
+        // as tentativas -- sem o fix, esta excepcao propaga-se e marca a geracao FAILED.
+        when(recipeService.createGenerated(eq(USER_ID), anyString(), anyString(), anyString(), any(), any(), any()))
+            .thenThrow(new RuntimeException("falha de persistencia"));
+
+        service.requestGeneration(actor);
+
+        assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
+        assertThat(lastSavedGeneration().errorCode()).isNull();
+        verify(mealPlans).save(any());
+    }
+
+    @Test
     void generateAsync_poolComVariedadeSuficienteNaPrimeiraTentativa_naoRepeteChamadaAI() {
         CurrentUser actor = clientUser(USER_ID);
         ClientProfile profile = completeProfile(USER_ID, 2); // PEQUENO_ALMOCO, ALMOCO

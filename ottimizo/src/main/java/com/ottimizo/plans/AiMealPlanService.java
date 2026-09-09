@@ -722,6 +722,7 @@ public class AiMealPlanService {
 
         int minPerTag = minRecipesPerTag(days);
         List<GeneratedRecipeDraft> bestDrafts = List.of();
+        int bestScore = -1;
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
@@ -733,7 +734,9 @@ public class AiMealPlanService {
                     .content();
                 JsonNode parsed = objectMapper.readTree(answer);
                 List<GeneratedRecipeDraft> drafts = parseGeneratedPool(parsed, eligibleIngredientIds);
-                if (drafts.size() > bestDrafts.size()) {
+                int score = varietyScore(drafts, slots, minPerTag);
+                if (score > bestScore) {
+                    bestScore = score;
                     bestDrafts = drafts;
                 }
                 if (!drafts.isEmpty() && hasSufficientVariety(drafts, slots, minPerTag)) {
@@ -750,10 +753,14 @@ public class AiMealPlanService {
         }
 
         if (!bestDrafts.isEmpty()) {
-            log.warn("Geracao de plano: pool semanal nao atingiu variedade minima ({} por refeicao) apos {} tentativas, "
-                    + "a usar o melhor conjunto obtido ({} receitas)",
-                minPerTag, MAX_ATTEMPTS, bestDrafts.size());
-            return persistDrafts(userId, bestDrafts);
+            try {
+                log.warn("Geracao de plano: pool semanal nao atingiu variedade minima ({} por refeicao) apos {} tentativas, "
+                        + "a usar o melhor conjunto obtido ({} receitas)",
+                    minPerTag, MAX_ATTEMPTS, bestDrafts.size());
+                return persistDrafts(userId, bestDrafts);
+            } catch (Exception ex) {
+                log.warn("Geracao de plano: falhou a persistir o melhor pool obtido: {}", ex.toString(), ex);
+            }
         }
 
         log.warn("Geracao de plano: pool semanal nao foi composto, a usar fallback do catalogo publicado");
@@ -774,13 +781,7 @@ public class AiMealPlanService {
             .toList();
     }
 
-    /**
-     * Verdadeiro so' se, para CADA slot pedido, existirem pelo menos
-     * minPerTag receitas no pool cujo mealTag corresponda a esse slot --
-     * garante que normalizeAssignment tera' opcoes suficientes para nao
-     * repetir a mesma receita mais de minPerTag vezes nessa refeicao.
-     */
-    private boolean hasSufficientVariety(List<GeneratedRecipeDraft> drafts, List<MealSlot> slots, int minPerTag) {
+    private Map<MealSlot, Long> countDraftsBySlot(List<GeneratedRecipeDraft> drafts, List<MealSlot> slots) {
         Map<MealSlot, Long> countBySlot = new HashMap<>();
         for (GeneratedRecipeDraft draft : drafts) {
             for (MealSlot slot : slots) {
@@ -789,7 +790,33 @@ public class AiMealPlanService {
                 }
             }
         }
+        return countBySlot;
+    }
+
+    /**
+     * Verdadeiro so' se, para CADA slot pedido, existirem pelo menos
+     * minPerTag receitas no pool cujo mealTag corresponda a esse slot --
+     * garante que normalizeAssignment tera' opcoes suficientes para nao
+     * repetir a mesma receita mais de minPerTag vezes nessa refeicao.
+     */
+    private boolean hasSufficientVariety(List<GeneratedRecipeDraft> drafts, List<MealSlot> slots, int minPerTag) {
+        Map<MealSlot, Long> countBySlot = countDraftsBySlot(drafts, slots);
         return slots.stream().allMatch(slot -> countBySlot.getOrDefault(slot, 0L) >= minPerTag);
+    }
+
+    /**
+     * Pontuacao usada para escolher a "melhor tentativa" quando nenhuma
+     * atinge hasSufficientVariety -- soma, por slot, quantas receitas ha'
+     * ate' ao minimo pedido (nao conta excedente alem de minPerTag). Ao
+     * contrario de comparar so' o tamanho total, penaliza um pool grande
+     * mas desiquilibrado (ex: 5 receitas todas para o mesmo slot, 0 para
+     * outro) contra um pool mais pequeno mas mais equilibrado.
+     */
+    private int varietyScore(List<GeneratedRecipeDraft> drafts, List<MealSlot> slots, int minPerTag) {
+        Map<MealSlot, Long> countBySlot = countDraftsBySlot(drafts, slots);
+        return slots.stream()
+            .mapToInt(slot -> (int) Math.min(countBySlot.getOrDefault(slot, 0L), minPerTag))
+            .sum();
     }
 
     private Map<Integer, Map<MealSlot, Long>> requestAssignmentFromAiOrFallback(
