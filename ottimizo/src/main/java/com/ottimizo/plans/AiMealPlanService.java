@@ -106,6 +106,7 @@ public class AiMealPlanService {
     private static final Logger log = LoggerFactory.getLogger(AiMealPlanService.class);
 
     private static final int MAX_ATTEMPTS = 2;
+    private static final int MAX_RECIPES_PER_MEAL_TAG = 3;
     /**
      * O plano deixou de ser gerado de uma vez so' (mes inteiro, ~30 dias
      * numa unica chamada a IA) por custo -- passa a ser gerado por semanas,
@@ -205,7 +206,7 @@ public class AiMealPlanService {
      * Sao faixas de referencia, nao obrigatorias -- a IA deve priorizar
      * seguranca/restricoes, objectivo do cliente e equilibrio/variedade em
      * vez de bater percentagens ao milimetro. Usada so' nos dois pontos onde
-     * a IA compoe receitas de raiz ({@link #weeklyPoolSystemPrompt()} aqui e
+     * a IA compoe receitas de raiz ({@link #weeklyPoolSystemPrompt(int, int)} aqui e
      * {@code AdHocRecipeService.systemPrompt()}) -- o prompt de selecao de
      * {@link #systemPrompt()} so' escolhe entre receitas ja existentes, por
      * isso recebe apenas a nota de prioridade/variedade, nao as faixas de
@@ -385,7 +386,7 @@ public class AiMealPlanService {
             int monthLength = YearMonth.now().lengthOfMonth();
             int days = Math.min(WEEK_SIZE, monthLength);
 
-            List<Recipe> pool = requestWeeklyPoolFromAi(userId, profile, eligible, eligibleIngredients, slots);
+            List<Recipe> pool = requestWeeklyPoolFromAi(userId, profile, eligible, eligibleIngredients, slots, days);
             List<Recipe> recipesForPlan = pool.isEmpty() ? eligible : pool;
             Map<Integer, Map<MealSlot, Long>> assignment = pool.isEmpty()
                 ? requestAssignmentFromAiOrFallback(profile, eligible, days, slots)
@@ -539,7 +540,7 @@ public class AiMealPlanService {
             }
 
             List<MealSlot> slots = slotsFor(profile);
-            List<Recipe> pool = requestWeeklyPoolFromAi(userId, profile, eligible, eligibleIngredients, slots);
+            List<Recipe> pool = requestWeeklyPoolFromAi(userId, profile, eligible, eligibleIngredients, slots, batchSize);
             List<Recipe> recipesForPlan = pool.isEmpty() ? eligible : pool;
             Map<Integer, Map<MealSlot, Long>> assignment = pool.isEmpty()
                 ? requestAssignmentFromAiOrFallback(profile, eligible, batchSize, slots)
@@ -694,12 +695,22 @@ public class AiMealPlanService {
 
     // ---- IA -------------------------------------------------------------
 
+    /**
+     * Minimo de receitas distintas pedidas por mealTag no pool semanal --
+     * limitado a MAX_RECIPES_PER_MEAL_TAG para nao disparar o custo da
+     * chamada a IA mesmo numa semana completa de 7 dias.
+     */
+    private int minRecipesPerTag(int days) {
+        return Math.min(days, MAX_RECIPES_PER_MEAL_TAG);
+    }
+
     private List<Recipe> requestWeeklyPoolFromAi(
         Long userId,
         ClientProfile profile,
         List<Recipe> styleReferences,
         List<Ingredient> eligibleIngredients,
-        List<MealSlot> slots
+        List<MealSlot> slots,
+        int days
     ) {
         Set<Long> eligibleIngredientIds = eligibleIngredients.stream()
             .map(Ingredient::id)
@@ -709,10 +720,12 @@ public class AiMealPlanService {
             return List.of();
         }
 
+        int minPerTag = minRecipesPerTag(days);
+
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
                 String answer = chatClient.prompt()
-                    .system(weeklyPoolSystemPrompt())
+                    .system(weeklyPoolSystemPrompt(minPerTag, slots.size()))
                     .user(weeklyPoolUserPrompt(profile, styleReferences, eligibleIngredients, slots))
                     .options(weeklyPoolResponseOptions())
                     .call()
@@ -988,10 +1001,12 @@ public class AiMealPlanService {
             """;
     }
 
-    private String weeklyPoolSystemPrompt() {
+    private String weeklyPoolSystemPrompt(int minPerTag, int slotCount) {
         return """
-            Es um chef planeador que compoe um pool semanal pequeno de receitas novas para Mocambique.
-            Cria 6 a 8 receitas no total, cobrindo as refeicoes pedidas sempre que possivel.
+            Es um chef planeador que compoe um pool semanal de receitas novas para Mocambique.
+            Cria pelo menos %d receitas distintas para cada uma das %d refeicoes pedidas (minimo de
+            %d receitas no total) -- isto e' essencial para que nenhuma receita se repita mais de
+            %d vezes na mesma semana. Podes criar mais do que o minimo se fizer sentido.
             Usa apenas os ingredientId da paleta de ingredientes elegiveis recebida; nunca inventes
             ingrediente, nutricao, macros nem ingredientId fora dessa lista. As receitas elegiveis
             recebidas sao apenas inspiracao de estilo e tags, nao sao para escolher por id.
@@ -1002,7 +1017,7 @@ public class AiMealPlanService {
             {"recipes":[{"name":"...","description":"...","mealTag":"almoco","prepMinutes":20,
               "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],
               "steps":["...","..."]}]}
-            """.formatted(MEAL_COMPOSITION_RULES);
+            """.formatted(minPerTag, slotCount, minPerTag * slotCount, minPerTag, MEAL_COMPOSITION_RULES);
     }
 
     private String userPrompt(ClientProfile profile, List<Recipe> eligible, int days, List<MealSlot> slots) {

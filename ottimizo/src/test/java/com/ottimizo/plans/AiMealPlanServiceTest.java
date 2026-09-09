@@ -333,6 +333,38 @@ class AiMealPlanServiceTest {
     }
 
     @Test
+    void generateAsync_poolSemanal_pedeVariedadeEscaladaComOsDiasDaSemana() {
+        CurrentUser actor = clientUser(USER_ID);
+        ClientProfile profile = completeProfile(USER_ID, 2); // PEQUENO_ALMOCO, ALMOCO -> 2 slots
+        when(clientProfiles.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
+        when(mealGenerations.existsByUserIdAndKindAndStatus(any(), any(), any())).thenReturn(false);
+        when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
+        when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+            .thenReturn(List.of(recipeWithKcal(10L, 400, "almoco")));
+        when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L)));
+        when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn("{\"recipes\":[]}");
+
+        service.requestGeneration(actor);
+
+        var systemCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(requestSpec, org.mockito.Mockito.atLeastOnce()).system(systemCaptor.capture());
+        assertThat(systemCaptor.getAllValues())
+            .anyMatch(prompt -> prompt.contains("pelo menos 3 receitas distintas para cada uma das 2 refeicoes pedidas"));
+        assertThat(systemCaptor.getAllValues())
+            .noneMatch(prompt -> prompt.contains("Cria 6 a 8 receitas"));
+        assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
+    }
+
+    @Test
     void generateAsync_receitaSemImagem_geraImagemAntesDeGravarSnapshot() {
         CurrentUser actor = clientUser(USER_ID);
         ClientProfile profile = completeProfile(USER_ID, 2);
