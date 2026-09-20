@@ -3,10 +3,8 @@
 // externos (mesma abordagem de MacroRing/MonthProgressRing) — mostra a posição relativa das
 // lojas entre si, não coordenadas geográficas exactas, por isso o rótulo é honesto sobre isso
 // ("aproximado", ver também o comentário em mocks/fixtures.ts sobre a origem das coordenadas).
-import type { components } from "@/types/api";
+import type { Store } from "@/hooks/useOrders";
 import styles from "./StoresMiniMap.module.css";
-
-type Store = components["schemas"]["Store"];
 
 export type StoresMiniMapProps = {
   stores: Store[];

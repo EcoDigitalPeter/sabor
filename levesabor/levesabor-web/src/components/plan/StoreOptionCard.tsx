@@ -2,10 +2,9 @@
 
 import { Check } from "lucide-react";
 import { Chip } from "@/components/ui/Chip";
-import type { components } from "@/types/api";
+import type { Store } from "@/hooks/useOrders";
 import styles from "./StoreOptionCard.module.css";
 
-type Store = components["schemas"]["Store"];
 type StorePriceLevel = NonNullable<Store["averagePriceLevel"]>;
 
 const PRICE_LEVEL_LABEL: Record<StorePriceLevel, string> = {
@@ -44,6 +43,7 @@ export function StoreOptionCard({ store, selected, onSelect }: StoreOptionCardPr
         {ratingLabel ? <span className={styles.headerMeta}>{ratingLabel}</span> : null}
       </div>
       {meta ? <span className={styles.meta}>{meta}</span> : null}
+      {store.reason ? <span className={styles.meta}>{store.reason}</span> : null}
       {hasBadges ? (
         <div className={styles.badgeRow}>
           {store.deliveryAvailable ? <Chip variant="cream">Entrega disponível</Chip> : null}

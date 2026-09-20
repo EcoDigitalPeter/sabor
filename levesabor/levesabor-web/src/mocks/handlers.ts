@@ -51,7 +51,6 @@ import {
   getStore,
   getUser,
   getUserHealthProfile,
-  listActiveStores,
   listLojaOrders,
   listMyRecipes,
   listOrders,
@@ -64,6 +63,7 @@ import {
   replaceMealPlanEntry,
   requestAdHocRecipe,
   requestMealPlanGeneration,
+  rankedActiveStores,
   setAdminRecipeStatus,
   setLojaOrderStatus,
   setLojaProductStatus,
@@ -273,7 +273,7 @@ export const handlers = [
   }),
 
   // ── Lojas parceiras ativas (F3-CLI-07) ──────────────────────────────
-  http.get("*/api/v1/stores", ({ request }) => pageOf(listActiveStores(), request)),
+  http.get("*/api/v1/stores", () => ok(rankedActiveStores())),
 
   // ── Encomendas (F3-CLI-07) ──────────────────────────────────────────
   http.get("*/api/v1/me/orders", ({ request }) => pageOf(listOrders(), request)),

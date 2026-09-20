@@ -17,6 +17,7 @@ type ShoppingListItem = components["schemas"]["ShoppingListItem"];
 type AuthResult = components["schemas"]["AuthResult"];
 type User = components["schemas"]["User"];
 type Store = components["schemas"]["Store"];
+type StoreOptionResponse = components["schemas"]["StoreOptionResponse"];
 type Product = components["schemas"]["Product"];
 type ProductRequest = components["schemas"]["ProductRequest"];
 type ImportJob = components["schemas"]["ImportJob"];
@@ -1185,7 +1186,7 @@ const DEFAULT_CLIENT_USER: NonNullable<AuthResult["user"]> = {
 };
 const DEFAULT_ADMIN_USER: NonNullable<AuthResult["user"]> = {
   id: 2,
-  name: "Equipa Ottimizo",
+  name: "Equipa Ottimizzo",
   email: "admin@ottimizo.mz",
   role: "ADMIN",
 };
@@ -1277,7 +1278,7 @@ export const ADMIN_USERS: User[] = [
   },
   {
     id: 2,
-    name: "Equipa Ottimizo",
+    name: "Equipa Ottimizzo",
     email: "admin@ottimizo.mz",
     role: "ADMIN",
     status: "ACTIVE",
@@ -1440,6 +1441,26 @@ function findStore(storeId: number): Store | undefined {
 
 export function listActiveStores(): Store[] {
   return ADMIN_STORES.filter((s) => s.status === "ACTIVE");
+}
+
+export function rankedActiveStores(): StoreOptionResponse[] {
+  return listActiveStores().map((store, index) => ({
+    id: store.id,
+    name: store.name,
+    province: null,
+    city: store.city,
+    neighborhood: store.neighborhood,
+    addressLine: null,
+    contact: store.contact,
+    deliveryAvailable: store.deliveryAvailable ?? false,
+    rating: store.rating,
+    openingHoursText: store.openingHoursText,
+    averagePriceLevel: store.averagePriceLevel,
+    latitude: store.latitude,
+    longitude: store.longitude,
+    rank: index + 1,
+    reason: "Loja activa disponivel para a morada indicada.",
+  }));
 }
 
 export function listOrders(): Order[] {
