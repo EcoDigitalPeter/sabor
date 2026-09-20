@@ -5,6 +5,7 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 
 public record IngredientRequest(
@@ -17,6 +18,8 @@ public record IngredientRequest(
     @NotNull(message = "Indique a gordura por 100g.") @DecimalMin(value = "0", message = "A gordura não pode ser negativa.") BigDecimal fatPer100g,
     @NotNull(message = "Indique a fibra por 100g.") @DecimalMin(value = "0", message = "A fibra não pode ser negativa.") BigDecimal fiberPer100g,
     @Positive(message = "O preço de referência deve ser superior a 0.") BigDecimal referencePriceMt,
+    @Size(max = 60, message = "A unidade de compra deve ter no maximo 60 caracteres.") String purchaseUnitLabel,
+    @Positive(message = "As unidades por embalagem devem ser superiores a 0.") BigDecimal unitsPerPackage,
     boolean active,
     boolean containsGluten
 ) {

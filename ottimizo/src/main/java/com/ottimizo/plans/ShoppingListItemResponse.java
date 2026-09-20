@@ -17,10 +17,16 @@ public record ShoppingListItemResponse(
     boolean checked,
     BigDecimal estimatedCostMt,
     BigDecimal haveQuantity,
-    ShoppingListItemOrigin origin
+    ShoppingListItemOrigin origin,
+    Integer packagesToBuy,
+    String purchaseUnitLabel
 ) {
 
     public static ShoppingListItemResponse from(ShoppingListItem item) {
+        return from(item, null, null);
+    }
+
+    public static ShoppingListItemResponse from(ShoppingListItem item, Integer packagesToBuy, String purchaseUnitLabel) {
         return new ShoppingListItemResponse(
             item.id(),
             item.ingredientName(),
@@ -30,7 +36,9 @@ public record ShoppingListItemResponse(
             item.checked(),
             item.estimatedCostMt(),
             item.haveQuantity(),
-            item.origin()
+            item.origin(),
+            packagesToBuy,
+            purchaseUnitLabel
         );
     }
 }

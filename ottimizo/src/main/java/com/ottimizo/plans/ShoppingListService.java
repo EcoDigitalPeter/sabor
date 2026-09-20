@@ -1,12 +1,15 @@
 package com.ottimizo.plans;
 
 import com.ottimizo.catalog.Ingredient;
+import com.ottimizo.catalog.IngredientRepository;
 import com.ottimizo.catalog.Recipe;
 import com.ottimizo.catalog.RecipeIngredient;
 import com.ottimizo.catalog.RecipeRepository;
 import com.ottimizo.common.error.ErrorCode;
 import com.ottimizo.common.error.ServiceException;
 import com.ottimizo.common.security.CurrentUser;
+import com.ottimizo.profile.ClientProfile;
+import com.ottimizo.profile.ClientProfileRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
@@ -33,6 +36,8 @@ public class ShoppingListService {
     private final MealPlanDayRepository mealPlanDays;
     private final MealPlanEntryRepository mealPlanEntries;
     private final RecipeRepository recipes;
+    private final IngredientRepository ingredients;
+    private final ClientProfileRepository clientProfiles;
 
     public ShoppingListService(
         ShoppingListRepository shoppingLists,
@@ -40,7 +45,9 @@ public class ShoppingListService {
         MealPlanRepository mealPlans,
         MealPlanDayRepository mealPlanDays,
         MealPlanEntryRepository mealPlanEntries,
-        RecipeRepository recipes
+        RecipeRepository recipes,
+        IngredientRepository ingredients,
+        ClientProfileRepository clientProfiles
     ) {
         this.shoppingLists = shoppingLists;
         this.shoppingListItems = shoppingListItems;
@@ -48,6 +55,8 @@ public class ShoppingListService {
         this.mealPlanDays = mealPlanDays;
         this.mealPlanEntries = mealPlanEntries;
         this.recipes = recipes;
+        this.ingredients = ingredients;
+        this.clientProfiles = clientProfiles;
     }
 
     /**
@@ -88,7 +97,8 @@ public class ShoppingListService {
         ShoppingList list = shoppingLists.findByMealPlanId(planId)
             .orElseGet(() -> shoppingLists.save(new ShoppingList(plan.userId(), planId)));
 
-        Map<String, Aggregate> aggregates = aggregateIngredients(planId);
+        int householdSize = householdSizeFor(plan.userId());
+        Map<String, Aggregate> aggregates = aggregateIngredients(planId, householdSize);
 
         List<ShoppingListItem> existingPlano = shoppingListItems.findByShoppingList_IdAndOrigin(list.id(), ShoppingListItemOrigin.PLANO);
         Map<String, ShoppingListItem> existingByKey = new LinkedHashMap<>();
@@ -143,7 +153,7 @@ public class ShoppingListService {
         if (request.haveQuantity() != null) {
             item.setHaveQuantity(request.haveQuantity());
         }
-        return ShoppingListItemResponse.from(item);
+        return responseFrom(item);
     }
 
     /** {@code POST /me/shopping-list/items} — item manual (F1-CLI-06B). */
@@ -165,12 +175,24 @@ public class ShoppingListService {
             request.estimatedCostMt(),
             ShoppingListItemOrigin.MANUAL
         );
-        return ShoppingListItemResponse.from(shoppingListItems.save(item));
+        return responseFrom(shoppingListItems.save(item));
     }
 
     // ---- agregacao ----------------------------------------------------
 
-    private Map<String, Aggregate> aggregateIngredients(Long planId) {
+    /**
+     * {@code ClientProfile.householdSize} ("pessoas em casa") do dono do
+     * plano -- {@code 1} quando o perfil ainda nao existe/nao tem o campo
+     * definido, mesmo default de {@link ClientProfile}. Mesmo padrao de
+     * {@code MealPlanService#householdSizeFor}.
+     */
+    private int householdSizeFor(Long userId) {
+        return clientProfiles.findByUserId(userId)
+            .map(ClientProfile::householdSize)
+            .orElse(1);
+    }
+
+    private Map<String, Aggregate> aggregateIngredients(Long planId, int householdSize) {
         List<MealPlanDay> days = mealPlanDays.findByMealPlan_IdOrderByDateAsc(planId);
         List<Long> dayIds = days.stream().map(MealPlanDay::id).toList();
         List<MealPlanEntry> entries = dayIds.isEmpty() ? List.of() : mealPlanEntries.findByDay_IdInOrderByIdAsc(dayIds);
@@ -188,6 +210,7 @@ public class ShoppingListService {
             }
         }
 
+        BigDecimal householdFactor = BigDecimal.valueOf(householdSize);
         Map<String, Aggregate> aggregates = new LinkedHashMap<>();
         for (MealPlanEntry entry : entries) {
             if (entry.recipeId() == null) {
@@ -203,7 +226,7 @@ public class ShoppingListService {
                     continue;
                 }
                 String unit = canonicalUnit(line.unit());
-                BigDecimal amount = line.quantity().multiply(unitFactor(line.unit()));
+                BigDecimal amount = line.quantity().multiply(unitFactor(line.unit())).multiply(householdFactor);
                 String key = ingredient.id() + "|" + unit;
 
                 Aggregate existing = aggregates.get(key);
@@ -271,10 +294,76 @@ public class ShoppingListService {
 
     private ShoppingListResponse toResponse(ShoppingList list) {
         List<ShoppingListItem> items = shoppingListItems.findByShoppingList_IdOrderByIdAsc(list.id());
-        return ShoppingListResponse.from(list, items);
+        return ShoppingListResponse.from(list, items, packageInfoByItemId(items));
     }
 
     /** Ingrediente + unidade canonica + quantidade acumulada, antes de virar {@link ShoppingListItem}. */
     private record Aggregate(Ingredient ingredient, String unit, BigDecimal quantity) {
+    }
+
+    private ShoppingListItemResponse responseFrom(ShoppingListItem item) {
+        if (item.ingredientId() == null) {
+            return ShoppingListItemResponse.from(item);
+        }
+        return ingredients.findById(item.ingredientId())
+            .map(ingredient -> {
+                PurchasePackageInfo packageInfo = purchasePackageInfo(item, ingredient);
+                return packageInfo == null
+                    ? ShoppingListItemResponse.from(item)
+                    : ShoppingListItemResponse.from(item, packageInfo.packagesToBuy(), packageInfo.purchaseUnitLabel());
+            })
+            .orElseGet(() -> ShoppingListItemResponse.from(item));
+    }
+
+    private Map<Long, PurchasePackageInfo> packageInfoByItemId(List<ShoppingListItem> items) {
+        List<Long> ingredientIds = items.stream()
+            .map(ShoppingListItem::ingredientId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .toList();
+        if (ingredientIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Ingredient> ingredientsById = new LinkedHashMap<>();
+        Iterable<Ingredient> foundIngredients = ingredients.findAllById(ingredientIds);
+        if (foundIngredients != null) {
+            for (Ingredient ingredient : foundIngredients) {
+                ingredientsById.put(ingredient.id(), ingredient);
+            }
+        }
+
+        Map<Long, PurchasePackageInfo> infoByItemId = new LinkedHashMap<>();
+        for (ShoppingListItem item : items) {
+            Ingredient ingredient = ingredientsById.get(item.ingredientId());
+            PurchasePackageInfo packageInfo = ingredient == null ? null : purchasePackageInfo(item, ingredient);
+            if (packageInfo != null) {
+                infoByItemId.put(item.id(), packageInfo);
+            }
+        }
+        return infoByItemId;
+    }
+
+    private PurchasePackageInfo purchasePackageInfo(ShoppingListItem item, Ingredient ingredient) {
+        if (item.quantity() == null
+            || item.unit() == null
+            || ingredient.baseUnit() == null
+            || !sameUnit(item.unit(), ingredient.baseUnit())
+            || ingredient.purchaseUnitLabel() == null
+            || ingredient.purchaseUnitLabel().isBlank()
+            || ingredient.unitsPerPackage() == null
+            || ingredient.unitsPerPackage().signum() <= 0) {
+            return null;
+        }
+        int packagesToBuy = item.quantity()
+            .divide(ingredient.unitsPerPackage(), 0, RoundingMode.CEILING)
+            .intValue();
+        return new PurchasePackageInfo(packagesToBuy, ingredient.purchaseUnitLabel());
+    }
+
+    private boolean sameUnit(String itemUnit, String baseUnit) {
+        return itemUnit.trim().equalsIgnoreCase(baseUnit.trim());
+    }
+
+    public record PurchasePackageInfo(Integer packagesToBuy, String purchaseUnitLabel) {
     }
 }

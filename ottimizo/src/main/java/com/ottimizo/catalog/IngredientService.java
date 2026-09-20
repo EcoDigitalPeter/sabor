@@ -61,7 +61,9 @@ public class IngredientService {
             request.fatPer100g(),
             request.fiberPer100g(),
             request.referencePriceMt(),
-            request.containsGluten()
+            request.containsGluten(),
+            cleanOptionalText(request.purchaseUnitLabel()),
+            request.unitsPerPackage()
         );
         ingredient = ingredients.save(ingredient);
         audit.record(actor, "ingredient.create", "Ingredient", ingredient.id());
@@ -85,7 +87,9 @@ public class IngredientService {
             request.fiberPer100g(),
             request.referencePriceMt(),
             request.active(),
-            request.containsGluten()
+            request.containsGluten(),
+            cleanOptionalText(request.purchaseUnitLabel()),
+            request.unitsPerPackage()
         );
         audit.record(actor, "ingredient.update", "Ingredient", ingredient.id());
         return ingredient;
@@ -107,5 +111,12 @@ public class IngredientService {
         }
         ingredients.delete(ingredient);
         audit.record(actor, "ingredient.delete", "Ingredient", id, Map.of("name", ingredient.name()));
+    }
+
+    private String cleanOptionalText(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
     }
 }

@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ottimizo.catalog.Ingredient;
+import com.ottimizo.catalog.IngredientRepository;
 import com.ottimizo.catalog.Recipe;
 import com.ottimizo.catalog.RecipeIngredient;
 import com.ottimizo.catalog.RecipeRepository;
@@ -17,6 +18,8 @@ import com.ottimizo.common.error.ErrorCode;
 import com.ottimizo.common.error.ServiceException;
 import com.ottimizo.common.security.CurrentUser;
 import com.ottimizo.common.security.Role;
+import com.ottimizo.profile.ClientProfile;
+import com.ottimizo.profile.ClientProfileRepository;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -54,6 +57,10 @@ class ShoppingListServiceTest {
     private MealPlanEntryRepository mealPlanEntries;
     @Mock
     private RecipeRepository recipes;
+    @Mock
+    private IngredientRepository ingredients;
+    @Mock
+    private ClientProfileRepository clientProfiles;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -67,7 +74,9 @@ class ShoppingListServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new ShoppingListService(shoppingLists, shoppingListItems, mealPlans, mealPlanDays, mealPlanEntries, recipes);
+        service = new ShoppingListService(
+            shoppingLists, shoppingListItems, mealPlans, mealPlanDays, mealPlanEntries, recipes, ingredients, clientProfiles
+        );
     }
 
     // ---- agregacao por ingrediente + conversao de unidade ------------------
@@ -122,6 +131,35 @@ class ShoppingListServiceTest {
         assertThat(oleoItem.quantity()).isEqualByComparingTo("70.00");
         assertThat(oleoItem.unit()).isEqualTo("ml");
         assertThat(oleoItem.estimatedCostMt()).isEqualByComparingTo("6.30");
+    }
+
+    @Test
+    void rebuildForPlan_scalesAggregatedQuantityAndCost_byProfileHouseholdSize() {
+        MealPlan plan = mealPlan(USER_A, PLAN_ID);
+        when(mealPlans.findById(PLAN_ID)).thenReturn(Optional.of(plan));
+        ShoppingList list = shoppingList(LIST_ID, USER_A, PLAN_ID);
+        when(shoppingLists.findByMealPlanId(PLAN_ID)).thenReturn(Optional.of(list));
+        when(shoppingListItems.findByShoppingList_IdAndOrigin(LIST_ID, ShoppingListItemOrigin.PLANO)).thenReturn(List.of());
+        when(clientProfiles.findByUserId(USER_A)).thenReturn(Optional.of(profileWithHouseholdSize(USER_A, 3)));
+
+        MealPlanDay day = mealPlanDay(plan, DAY_ID);
+        when(mealPlanDays.findByMealPlan_IdOrderByDateAsc(PLAN_ID)).thenReturn(List.of(day));
+
+        Ingredient arroz = ingredient(1L, "Arroz", "CEREAIS_E_FARINHAS", "kg", BigDecimal.valueOf(20));
+        Recipe recipe = recipe(200L, List.of(recipeIngredient(arroz, BigDecimal.valueOf(300), "g")));
+        MealPlanEntry entry = mealPlanEntry(day, 1000L, 200L);
+        when(mealPlanEntries.findByDay_IdInOrderByIdAsc(List.of(DAY_ID))).thenReturn(List.of(entry));
+        when(recipes.findByIdInWithIngredients(List.of(200L))).thenReturn(List.of(recipe));
+
+        service.rebuildForPlan(PLAN_ID);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ShoppingListItem>> savedCaptor = ArgumentCaptor.forClass(List.class);
+        verify(shoppingListItems).saveAll(savedCaptor.capture());
+        ShoppingListItem arrozItem = savedCaptor.getValue().get(0);
+        // 300 g * 3 pessoas = 900 g; custo = 20 MT/kg * 0.9 kg = 18.00 (proporcional a quantidade escalada).
+        assertThat(arrozItem.quantity()).isEqualByComparingTo("900.00");
+        assertThat(arrozItem.estimatedCostMt()).isEqualByComparingTo("18.00");
     }
 
     @Test
@@ -253,6 +291,66 @@ class ShoppingListServiceTest {
     }
 
     @Test
+    void getForActivePlan_exposesRoundedPackagesToBuy_whenIngredientHasPurchasePackageInfoAndUnitMatchesBaseUnit() {
+        MealPlan plan = mealPlan(USER_A, PLAN_ID);
+        when(mealPlans.findByUserIdAndStatus(USER_A, MealPlanStatus.ACTIVE)).thenReturn(Optional.of(plan));
+        when(mealPlans.findById(PLAN_ID)).thenReturn(Optional.of(plan));
+        ShoppingList list = shoppingList(LIST_ID, USER_A, PLAN_ID);
+        when(shoppingLists.findByMealPlanId(PLAN_ID)).thenReturn(Optional.of(list));
+        when(shoppingListItems.findByShoppingList_IdAndOrigin(LIST_ID, ShoppingListItemOrigin.PLANO)).thenReturn(List.of());
+
+        MealPlanDay day = mealPlanDay(plan, DAY_ID);
+        when(mealPlanDays.findByMealPlan_IdOrderByDateAsc(PLAN_ID)).thenReturn(List.of(day));
+
+        Ingredient pao = ingredientWithPackage(
+            7L,
+            "Pao integral",
+            "CEREAIS_E_FARINHAS",
+            "fatia",
+            null,
+            "pacote",
+            BigDecimal.valueOf(15)
+        );
+        Recipe recipe = recipe(200L, List.of(recipeIngredient(pao, BigDecimal.valueOf(24), "fatia")));
+        MealPlanEntry entry = mealPlanEntry(day, 1000L, 200L);
+        when(mealPlanEntries.findByDay_IdInOrderByIdAsc(List.of(DAY_ID))).thenReturn(List.of(entry));
+        when(recipes.findByIdInWithIngredients(List.of(200L))).thenReturn(List.of(recipe));
+
+        @SuppressWarnings("unchecked")
+        final List<ShoppingListItem>[] savedItems = new List[] { List.of() };
+        when(shoppingListItems.saveAll(any())).thenAnswer(inv -> {
+            savedItems[0] = List.copyOf(inv.getArgument(0));
+            return savedItems[0];
+        });
+        when(shoppingListItems.findByShoppingList_IdOrderByIdAsc(LIST_ID)).thenAnswer(inv -> savedItems[0]);
+        when(ingredients.findAllById(List.of(7L))).thenReturn(List.of(pao));
+
+        ShoppingListResponse response = service.getForActivePlan(clientUser(USER_A));
+
+        assertThat(response.items()).hasSize(1);
+        ShoppingListItemResponse item = response.items().get(0);
+        assertThat(item.quantity()).isEqualByComparingTo("24.00");
+        assertThat(item.unit()).isEqualTo("fatia");
+        assertThat(item.packagesToBuy()).isEqualTo(2);
+        assertThat(item.purchaseUnitLabel()).isEqualTo("pacote");
+    }
+
+    @Test
+    void setChecked_withoutIngredientPackageInfo_keepsPackageFieldsNull() {
+        ShoppingList listOfA = shoppingList(LIST_ID, USER_A, PLAN_ID);
+        ShoppingListItem item = new ShoppingListItem(listOfA, 8L, "Tomate", "VEGETAIS_E_FOLHAS", BigDecimal.TEN, "unidade", null, ShoppingListItemOrigin.PLANO);
+        ReflectionTestUtils.setField(item, "id", 901L);
+        Ingredient tomate = ingredient(8L, "Tomate", "VEGETAIS_E_FOLHAS", "unidade", null);
+        when(shoppingListItems.findByIdWithList(901L)).thenReturn(Optional.of(item));
+        when(ingredients.findById(8L)).thenReturn(Optional.of(tomate));
+
+        ShoppingListItemResponse response = service.setChecked(901L, new SetCheckedRequest(true, null), clientUser(USER_A));
+
+        assertThat(response.packagesToBuy()).isNull();
+        assertThat(response.purchaseUnitLabel()).isNull();
+    }
+
+    @Test
     void addManualItem_withoutAnActivePlan_throwsNotFound() {
         when(mealPlans.findByUserIdAndStatus(USER_A, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
         CreateShoppingListItemRequest request = new CreateShoppingListItemRequest("Cha", "OUTROS", BigDecimal.ONE, "unidade", null);
@@ -365,6 +463,12 @@ class ShoppingListServiceTest {
         return entry;
     }
 
+    private ClientProfile profileWithHouseholdSize(Long userId, int householdSize) {
+        ClientProfile profile = new ClientProfile(userId);
+        ReflectionTestUtils.setField(profile, "householdSize", householdSize);
+        return profile;
+    }
+
     private ShoppingList shoppingList(Long id, Long userId, Long planId) {
         ShoppingList list = new ShoppingList(userId, planId);
         ReflectionTestUtils.setField(list, "id", id);
@@ -374,6 +478,33 @@ class ShoppingListServiceTest {
     private Ingredient ingredient(Long id, String name, String category, String baseUnit, BigDecimal referencePriceMt) {
         Ingredient ingredient = new Ingredient(
             name, category, baseUnit, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, referencePriceMt
+        );
+        ReflectionTestUtils.setField(ingredient, "id", id);
+        return ingredient;
+    }
+
+    private Ingredient ingredientWithPackage(
+        Long id,
+        String name,
+        String category,
+        String baseUnit,
+        BigDecimal referencePriceMt,
+        String purchaseUnitLabel,
+        BigDecimal unitsPerPackage
+    ) {
+        Ingredient ingredient = new Ingredient(
+            name,
+            category,
+            baseUnit,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            referencePriceMt,
+            false,
+            purchaseUnitLabel,
+            unitsPerPackage
         );
         ReflectionTestUtils.setField(ingredient, "id", id);
         return ingredient;

@@ -46,6 +46,12 @@ public class Ingredient {
     @Column(name = "reference_price_mt")
     private BigDecimal referencePriceMt;
 
+    @Column(name = "purchase_unit_label")
+    private String purchaseUnitLabel;
+
+    @Column(name = "units_per_package")
+    private BigDecimal unitsPerPackage;
+
     @Column(nullable = false)
     private boolean active = true;
 
@@ -98,6 +104,36 @@ public class Ingredient {
         BigDecimal referencePriceMt,
         boolean containsGluten
     ) {
+        this(
+            name,
+            category,
+            baseUnit,
+            kcalPer100g,
+            proteinPer100g,
+            carbsPer100g,
+            fatPer100g,
+            fiberPer100g,
+            referencePriceMt,
+            containsGluten,
+            null,
+            null
+        );
+    }
+
+    public Ingredient(
+        String name,
+        String category,
+        String baseUnit,
+        BigDecimal kcalPer100g,
+        BigDecimal proteinPer100g,
+        BigDecimal carbsPer100g,
+        BigDecimal fatPer100g,
+        BigDecimal fiberPer100g,
+        BigDecimal referencePriceMt,
+        boolean containsGluten,
+        String purchaseUnitLabel,
+        BigDecimal unitsPerPackage
+    ) {
         this.name = name;
         this.category = category;
         this.baseUnit = baseUnit;
@@ -109,6 +145,8 @@ public class Ingredient {
         this.referencePriceMt = referencePriceMt;
         this.active = true;
         this.containsGluten = containsGluten;
+        this.purchaseUnitLabel = purchaseUnitLabel;
+        this.unitsPerPackage = unitsPerPackage;
     }
 
     public void update(
@@ -122,7 +160,9 @@ public class Ingredient {
         BigDecimal fiberPer100g,
         BigDecimal referencePriceMt,
         boolean active,
-        boolean containsGluten
+        boolean containsGluten,
+        String purchaseUnitLabel,
+        BigDecimal unitsPerPackage
     ) {
         this.name = name;
         this.category = category;
@@ -135,6 +175,8 @@ public class Ingredient {
         this.referencePriceMt = referencePriceMt;
         this.active = active;
         this.containsGluten = containsGluten;
+        this.purchaseUnitLabel = purchaseUnitLabel;
+        this.unitsPerPackage = unitsPerPackage;
     }
 
     @PrePersist
@@ -187,6 +229,14 @@ public class Ingredient {
 
     public BigDecimal referencePriceMt() {
         return referencePriceMt;
+    }
+
+    public String purchaseUnitLabel() {
+        return purchaseUnitLabel;
+    }
+
+    public BigDecimal unitsPerPackage() {
+        return unitsPerPackage;
     }
 
     public boolean active() {

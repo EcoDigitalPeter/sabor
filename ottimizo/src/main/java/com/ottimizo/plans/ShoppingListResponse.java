@@ -2,6 +2,7 @@ package com.ottimizo.plans;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Forma alinhada com {@code ShoppingList} em
@@ -23,6 +24,14 @@ public record ShoppingListResponse(
 ) {
 
     public static ShoppingListResponse from(ShoppingList list, List<ShoppingListItem> items) {
+        return from(list, items, Map.of());
+    }
+
+    public static ShoppingListResponse from(
+        ShoppingList list,
+        List<ShoppingListItem> items,
+        Map<Long, ShoppingListService.PurchasePackageInfo> packageInfoByItemId
+    ) {
         int checkedItems = (int) items.stream().filter(ShoppingListItem::checked).count();
         boolean costIsPartial = items.stream().anyMatch(item -> item.estimatedCostMt() == null);
         BigDecimal estimatedCostMt = items.stream()
@@ -31,7 +40,12 @@ public record ShoppingListResponse(
             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         List<ShoppingListItemResponse> itemResponses = items.stream()
-            .map(ShoppingListItemResponse::from)
+            .map(item -> {
+                ShoppingListService.PurchasePackageInfo packageInfo = packageInfoByItemId.get(item.id());
+                return packageInfo == null
+                    ? ShoppingListItemResponse.from(item)
+                    : ShoppingListItemResponse.from(item, packageInfo.packagesToBuy(), packageInfo.purchaseUnitLabel());
+            })
             .toList();
 
         return new ShoppingListResponse(
