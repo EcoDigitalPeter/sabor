@@ -62,11 +62,14 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p><b>Anti-alucinacao (mesmo principio de {@code StoreRankingService}):</b>
  * a IA nunca ve o catalogo inteiro nem inventa ingredientes/macros. Primeiro
- * tenta compor um pool semanal pequeno de receitas novas usando ids vindos de
- * {@link IngredientCatalogService}; essas receitas sao gravadas como
- * {@code AI_GENERATED} e so depois distribuidas pelo plano. Se a composicao
- * falhar, cai-se para o comportamento de seguranca: receitas {@code PUBLISHED}
- * ja filtradas por {@link RecipeCatalogService#eligibleFor}.
+ * tenta compor um pool semanal pequeno combinando receitas ja registadas
+ * pelo admin (reaproveitadas por {@code recipeId}, ver {@link PoolItem}) com
+ * receitas novas usando ids de ingredientes vindos de
+ * {@link IngredientCatalogService}; as receitas novas sao gravadas como
+ * {@code AI_GENERATED} e so depois, junto com as reaproveitadas, distribuidas
+ * pelo plano. Se a composicao falhar, cai-se para o comportamento de
+ * seguranca: receitas {@code PUBLISHED} ja filtradas por
+ * {@link RecipeCatalogService#eligibleFor}.
  *
  * <p><b>Tres niveis de fallback — o plano so falha se o catalogo do admin
  * estiver vazio ({@link ErrorCode#LSA018_INSUFFICIENT_CATALOG}):</b>
@@ -106,7 +109,14 @@ public class AiMealPlanService {
     private static final Logger log = LoggerFactory.getLogger(AiMealPlanService.class);
 
     private static final int MAX_ATTEMPTS = 2;
-    private static final int MAX_RECIPES_PER_MEAL_TAG = 3;
+    /**
+     * Igual a WEEK_SIZE (7) -- com um valor menor, o cursor round-robin de
+     * normalizeAssignment repete a mesma receita a cada N dias dentro da
+     * semana (ex.: N=3 fazia o dia 1/4/7 saírem identicos). Sobe o custo da
+     * chamada a IA (mais receitas pedidas por slot), mas evita repeticao
+     * visivel dentro da mesma semana.
+     */
+    private static final int MAX_RECIPES_PER_MEAL_TAG = 7;
     /**
      * O plano deixou de ser gerado de uma vez so' (mes inteiro, ~30 dias
      * numa unica chamada a IA) por custo -- passa a ser gerado por semanas,
@@ -114,8 +124,13 @@ public class AiMealPlanService {
      * {@link #maybeGenerateNextWeek}, {@link MealPlan#daysGenerated}, V010).
      */
     private static final int WEEK_SIZE = 7;
+    // Ordem tem de coincidir com a do enum MealSlot (pequeno-almoco/almoco/jantar
+    // sao as 3 refeicoes principais; lanche e' o 4o slot opcional) -- slotsFor()
+    // abaixo faz subList(0, mealsPerDay), por isso com esta lista trocada um
+    // perfil de 3 refeicoes/dia recebia pequeno-almoco+almoco+lanche e nunca
+    // jantar (bug relatado 2026-09-09).
     private static final List<MealSlot> ALL_SLOTS =
-        List.of(MealSlot.PEQUENO_ALMOCO, MealSlot.ALMOCO, MealSlot.LANCHE, MealSlot.JANTAR);
+        List.of(MealSlot.PEQUENO_ALMOCO, MealSlot.ALMOCO, MealSlot.JANTAR, MealSlot.LANCHE);
     private static final Locale PT = Locale.forLanguageTag("pt-PT");
 
     /**
@@ -169,6 +184,7 @@ public class AiMealPlanService {
               "items": {
                 "type": "object",
                 "properties": {
+                  "recipeId": {"type": ["integer", "null"]},
                   "name": {"type": "string"},
                   "description": {"type": "string"},
                   "mealTag": {"type": "string"},
@@ -191,7 +207,7 @@ public class AiMealPlanService {
                     "items": {"type": "string"}
                   }
                 },
-                "required": ["name", "description", "mealTag", "prepMinutes", "ingredients", "steps"],
+                "required": ["recipeId", "name", "description", "mealTag", "prepMinutes", "ingredients", "steps"],
                 "additionalProperties": false
               }
             }
@@ -199,48 +215,6 @@ public class AiMealPlanService {
           "required": ["recipes"],
           "additionalProperties": false
         }
-        """;
-
-    /**
-     * Regras de composicao das refeicoes (feedback de nutricao, 2026-09-07).
-     * Sao faixas de referencia, nao obrigatorias -- a IA deve priorizar
-     * seguranca/restricoes, objectivo do cliente e equilibrio/variedade em
-     * vez de bater percentagens ao milimetro. Usada so' nos dois pontos onde
-     * a IA compoe receitas de raiz ({@link #weeklyPoolSystemPrompt(int, int)} aqui e
-     * {@code AdHocRecipeService.systemPrompt()}) -- o prompt de selecao de
-     * {@link #systemPrompt()} so' escolhe entre receitas ja existentes, por
-     * isso recebe apenas a nota de prioridade/variedade, nao as faixas de
-     * macros por refeicao.
-     */
-    private static final String MEAL_COMPOSITION_RULES = """
-        Regras de composicao por refeicao (mealTag), como referencia, nao regra absoluta:
-        - pequeno_almoco (~20-25% da energia diaria): proteina 20-30%, carboidratos 40-55%,
-          gordura 25-35%; incluir fruta e/ou vegetais quando fizer sentido, e fibra; pelo menos
-          2 grupos alimentares, idealmente 3; nunca so' carboidrato/acucar (ex: ovos+pao integral+
-          fruta, aveia+leite/iogurte+fruta, batata-doce+ovo+abacate).
-        - almoco (~30-35% da energia diaria): refeicao completa; visualmente ~50% vegetais/legumes,
-          25% proteina, 25% carboidrato; energia aproximada proteina 20-30%, carboidratos 40-55%,
-          gordura 25-35%; ajusta ao objectivo (ex: actividade fisica intensa vs sedentario nao
-          levam a mesma composicao).
-        - jantar (~25-30% da energia diaria): refeicao completa e equilibrada, geralmente mais leve
-          que o almoco mas nunca insuficiente; visualmente ~40-50% vegetais/legumes, 25-30%
-          proteina, 20-30% carboidrato; nao assumas por defeito menos carboidratos/calorias que o
-          almoco. Sopa so' e' refeicao completa se tiver vegetais+proteina+fonte de carboidrato;
-          senao acrescenta acompanhamento de proteina/carboidrato ou trata como entrada.
-        - lanche (~10-15% da energia diaria no total, distribuido pelos lanches do dia): combina
-          normalmente 2 componentes (proteina+fruta, fruta+gordura saudavel, carboidrato+proteina;
-          ex: fruta+iogurte, banana+aveia, pao integral+ovo); nao criar lanches grandes que
-          concorram com almoco/jantar; varia entre lanches ao longo da semana.
-        Distribuicao diaria de referencia: carboidratos 45-55%, proteina 20-30%, gordura 25-35% --
-        ajusta ao objectivo (ganho de massa/performance sobe prioridade da proteina e energia;
-        emagrecimento prioriza saciedade/densidade nutricional/vegetais sem eliminar carboidratos).
-        Variedade: evita repetir excessivamente frango/peixe/arroz/batata/tomate/cenoura/couve;
-        alterna proteinas, cortes, peixes, ovos, leguminosas, cereais, tuberculos, vegetais, frutas
-        e lacticinios quando houver alternativa compativel na paleta de ingredientes recebida.
-        Prioridade (mais para menos importante): 1) seguranca/restricoes/alergias, 2) objectivo do
-        cliente, 3) numero de pessoas, 4) equilibrio nutricional, 5) variedade, 6) disponibilidade
-        na paleta recebida, 7) sabor/combinacao. Nao componhas so' para bater percentagens -- o
-        resultado deve parecer uma refeicao que uma familia realmente gostaria de comer.
         """;
 
     private final MealGenerationRepository mealGenerations;
@@ -255,6 +229,7 @@ public class AiMealPlanService {
     private final RecipeSnapshotFactory recipeSnapshotFactory;
     private final RecipeImageService recipeImageService;
     private final AuditService audit;
+    private final AiPromptService aiPromptService;
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper;
     /**
@@ -283,6 +258,7 @@ public class AiMealPlanService {
         RecipeSnapshotFactory recipeSnapshotFactory,
         RecipeImageService recipeImageService,
         AuditService audit,
+        AiPromptService aiPromptService,
         ChatClient.Builder chatClientBuilder,
         ObjectMapper objectMapper,
         @Lazy AiMealPlanService self
@@ -299,6 +275,7 @@ public class AiMealPlanService {
         this.recipeSnapshotFactory = recipeSnapshotFactory;
         this.recipeImageService = recipeImageService;
         this.audit = audit;
+        this.aiPromptService = aiPromptService;
         this.chatClient = chatClientBuilder.build();
         this.objectMapper = objectMapper;
         this.self = self;
@@ -720,8 +697,11 @@ public class AiMealPlanService {
             return List.of();
         }
 
+        Map<Long, Recipe> eligibleRecipeById = styleReferences.stream()
+            .collect(Collectors.toMap(Recipe::id, r -> r, (a, b) -> a, LinkedHashMap::new));
+
         int minPerTag = minRecipesPerTag(days);
-        List<GeneratedRecipeDraft> bestDrafts = List.of();
+        List<PoolItem> bestItems = List.of();
         int bestScore = -1;
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -733,16 +713,16 @@ public class AiMealPlanService {
                     .call()
                     .content();
                 JsonNode parsed = objectMapper.readTree(answer);
-                List<GeneratedRecipeDraft> drafts = parseGeneratedPool(parsed, eligibleIngredientIds);
-                int score = varietyScore(drafts, slots, minPerTag);
+                List<PoolItem> items = parseGeneratedPool(parsed, eligibleIngredientIds, eligibleRecipeById);
+                int score = varietyScore(items, slots, minPerTag);
                 if (score > bestScore) {
                     bestScore = score;
-                    bestDrafts = drafts;
+                    bestItems = items;
                 }
-                if (!drafts.isEmpty() && hasSufficientVariety(drafts, slots, minPerTag)) {
+                if (!items.isEmpty() && hasSufficientVariety(items, slots, minPerTag)) {
                     log.info("Geracao de plano: IA compos pool semanal com variedade suficiente ({} receitas) na tentativa {}/{}",
-                        drafts.size(), attempt, MAX_ATTEMPTS);
-                    return persistDrafts(userId, drafts);
+                        items.size(), attempt, MAX_ATTEMPTS);
+                    return persistPoolItems(userId, items, eligibleRecipeById);
                 }
                 log.warn("Geracao de plano: tentativa {}/{} devolveu pool sem variedade minima ({} por refeicao): {}",
                     attempt, MAX_ATTEMPTS, minPerTag, answer);
@@ -752,12 +732,12 @@ public class AiMealPlanService {
             }
         }
 
-        if (!bestDrafts.isEmpty()) {
+        if (!bestItems.isEmpty()) {
             try {
                 log.warn("Geracao de plano: pool semanal nao atingiu variedade minima ({} por refeicao) apos {} tentativas, "
                         + "a usar o melhor conjunto obtido ({} receitas)",
-                    minPerTag, MAX_ATTEMPTS, bestDrafts.size());
-                return persistDrafts(userId, bestDrafts);
+                    minPerTag, MAX_ATTEMPTS, bestItems.size());
+                return persistPoolItems(userId, bestItems, eligibleRecipeById);
             } catch (Exception ex) {
                 log.warn("Geracao de plano: falhou a persistir o melhor pool obtido: {}", ex.toString(), ex);
             }
@@ -767,9 +747,25 @@ public class AiMealPlanService {
         return List.of();
     }
 
-    private List<Recipe> persistDrafts(Long userId, List<GeneratedRecipeDraft> drafts) {
-        return drafts.stream()
-            .map(draft -> recipeService.createGenerated(
+    /**
+     * Junta as duas fontes do pool: receitas ja registadas que a IA
+     * reaproveitou por {@code recipeId} (nenhuma persistencia extra --
+     * ja existem no catalogo) e receitas novas geradas a partir de
+     * ingredientes, gravadas como {@code AI_GENERATED} via
+     * {@link RecipeService#createGenerated}.
+     */
+    private List<Recipe> persistPoolItems(Long userId, List<PoolItem> items, Map<Long, Recipe> eligibleRecipeById) {
+        List<Recipe> result = new ArrayList<>();
+        for (PoolItem item : items) {
+            if (item.existingRecipeId() != null) {
+                Recipe recipe = eligibleRecipeById.get(item.existingRecipeId());
+                if (recipe != null) {
+                    result.add(recipe);
+                }
+                continue;
+            }
+            GeneratedRecipeDraft draft = item.draft();
+            result.add(recipeService.createGenerated(
                 userId,
                 draft.name(),
                 draft.description(),
@@ -777,15 +773,16 @@ public class AiMealPlanService {
                 draft.prepMinutes(),
                 draft.ingredients(),
                 draft.steps()
-            ))
-            .toList();
+            ));
+        }
+        return result;
     }
 
-    private Map<MealSlot, Long> countDraftsBySlot(List<GeneratedRecipeDraft> drafts, List<MealSlot> slots) {
+    private Map<MealSlot, Long> countItemsBySlot(List<PoolItem> items, List<MealSlot> slots) {
         Map<MealSlot, Long> countBySlot = new HashMap<>();
-        for (GeneratedRecipeDraft draft : drafts) {
+        for (PoolItem item : items) {
             for (MealSlot slot : slots) {
-                if (matchesMealSlotTag(draft.mealTag(), slot)) {
+                if (matchesMealSlotTag(item.mealTag(), slot)) {
                     countBySlot.merge(slot, 1L, Long::sum);
                 }
             }
@@ -795,12 +792,13 @@ public class AiMealPlanService {
 
     /**
      * Verdadeiro so' se, para CADA slot pedido, existirem pelo menos
-     * minPerTag receitas no pool cujo mealTag corresponda a esse slot --
-     * garante que normalizeAssignment tera' opcoes suficientes para nao
-     * repetir a mesma receita mais de minPerTag vezes nessa refeicao.
+     * minPerTag receitas no pool (reaproveitadas ou novas) cujo mealTag
+     * corresponda a esse slot -- garante que normalizeAssignment tera'
+     * opcoes suficientes para nao repetir a mesma receita mais de
+     * minPerTag vezes nessa refeicao.
      */
-    private boolean hasSufficientVariety(List<GeneratedRecipeDraft> drafts, List<MealSlot> slots, int minPerTag) {
-        Map<MealSlot, Long> countBySlot = countDraftsBySlot(drafts, slots);
+    private boolean hasSufficientVariety(List<PoolItem> items, List<MealSlot> slots, int minPerTag) {
+        Map<MealSlot, Long> countBySlot = countItemsBySlot(items, slots);
         return slots.stream().allMatch(slot -> countBySlot.getOrDefault(slot, 0L) >= minPerTag);
     }
 
@@ -812,8 +810,8 @@ public class AiMealPlanService {
      * mas desiquilibrado (ex: 5 receitas todas para o mesmo slot, 0 para
      * outro) contra um pool mais pequeno mas mais equilibrado.
      */
-    private int varietyScore(List<GeneratedRecipeDraft> drafts, List<MealSlot> slots, int minPerTag) {
-        Map<MealSlot, Long> countBySlot = countDraftsBySlot(drafts, slots);
+    private int varietyScore(List<PoolItem> items, List<MealSlot> slots, int minPerTag) {
+        Map<MealSlot, Long> countBySlot = countItemsBySlot(items, slots);
         return slots.stream()
             .mapToInt(slot -> (int) Math.min(countBySlot.getOrDefault(slot, 0L), minPerTag))
             .sum();
@@ -905,22 +903,42 @@ public class AiMealPlanService {
         return node;
     }
 
-    private List<GeneratedRecipeDraft> parseGeneratedPool(JsonNode parsed, Set<Long> eligibleIngredientIds) {
+    private List<PoolItem> parseGeneratedPool(
+        JsonNode parsed, Set<Long> eligibleIngredientIds, Map<Long, Recipe> eligibleRecipeById
+    ) {
         JsonNode recipesNode = parsed == null ? null : parsed.path("recipes");
         if (recipesNode == null || !recipesNode.isArray()) {
             return List.of();
         }
-        List<GeneratedRecipeDraft> drafts = new ArrayList<>();
+        List<PoolItem> items = new ArrayList<>();
         for (JsonNode recipeNode : recipesNode) {
-            GeneratedRecipeDraft draft = parseGeneratedRecipe(recipeNode, eligibleIngredientIds);
-            if (draft != null) {
-                drafts.add(draft);
+            PoolItem item = parseGeneratedPoolItem(recipeNode, eligibleIngredientIds, eligibleRecipeById);
+            if (item != null) {
+                items.add(item);
             }
         }
-        return drafts;
+        return items;
     }
 
-    private GeneratedRecipeDraft parseGeneratedRecipe(JsonNode parsed, Set<Long> eligibleIngredientIds) {
+    /**
+     * Cada entrada do pool e' ou a reutilizacao de uma receita ja registada
+     * ({@code recipeId} valido, presente no catalogo elegivel recebido --
+     * qualquer outro campo dessa entrada e' ignorado) ou uma receita nova
+     * composta a partir de ingredientes ({@code recipeId} nulo/ausente).
+     * Um {@code recipeId} nao nulo mas fora do catalogo elegivel e'
+     * alucinacao -- a entrada e' descartada, nao a chamada inteira (mesmo
+     * principio do resto da classe: nunca confiar num id inventado).
+     */
+    private PoolItem parseGeneratedPoolItem(
+        JsonNode parsed, Set<Long> eligibleIngredientIds, Map<Long, Recipe> eligibleRecipeById
+    ) {
+        JsonNode recipeIdNode = parsed == null ? null : parsed.path("recipeId");
+        long recipeId = recipeIdNode != null && recipeIdNode.isNumber() ? recipeIdNode.asLong() : -1;
+        if (recipeId > 0) {
+            Recipe recipe = eligibleRecipeById.get(recipeId);
+            return recipe == null ? null : new PoolItem(recipeId, null, recipe.mealTag());
+        }
+
         String name = text(parsed, "name");
         String mealTag = text(parsed, "mealTag");
         JsonNode ingredientsNode = parsed == null ? null : parsed.path("ingredients");
@@ -953,7 +971,7 @@ public class AiMealPlanService {
         if (ingredients.isEmpty() || steps.isEmpty()) {
             return null;
         }
-        return new GeneratedRecipeDraft(
+        GeneratedRecipeDraft draft = new GeneratedRecipeDraft(
             name.trim(),
             text(parsed, "description"),
             mealTag.trim(),
@@ -961,6 +979,7 @@ public class AiMealPlanService {
             ingredients,
             steps
         );
+        return new PoolItem(null, draft, draft.mealTag());
     }
 
     /**
@@ -1066,22 +1085,14 @@ public class AiMealPlanService {
     }
 
     private String weeklyPoolSystemPrompt(int minPerTag, int slotCount) {
-        return """
-            Es um chef planeador que compoe um pool semanal de receitas novas para Mocambique.
-            Cria pelo menos %d receitas distintas para cada uma das %d refeicoes pedidas (minimo de
-            %d receitas no total) -- isto e' essencial para que nenhuma receita se repita mais de
-            %d vezes na mesma semana. Podes criar mais do que o minimo se fizer sentido.
-            Usa apenas os ingredientId da paleta de ingredientes elegiveis recebida; nunca inventes
-            ingrediente, nutricao, macros nem ingredientId fora dessa lista. As receitas elegiveis
-            recebidas sao apenas inspiracao de estilo e tags, nao sao para escolher por id.
-
-            %s
-
-            Responde APENAS com JSON, sem texto a volta, no formato:
-            {"recipes":[{"name":"...","description":"...","mealTag":"almoco","prepMinutes":20,
-              "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],
-              "steps":["...","..."]}]}
-            """.formatted(minPerTag, slotCount, minPerTag * slotCount, minPerTag, MEAL_COMPOSITION_RULES);
+        return aiPromptService.getContent(PromptKey.WEEKLY_POOL_SYSTEM)
+            .formatted(
+                minPerTag,
+                slotCount,
+                minPerTag * slotCount,
+                minPerTag,
+                aiPromptService.getContent(PromptKey.MEAL_COMPOSITION_RULES)
+            );
     }
 
     private String userPrompt(ClientProfile profile, List<Recipe> eligible, int days, List<MealSlot> slots) {
@@ -1110,10 +1121,10 @@ public class AiMealPlanService {
             Perfil do cliente: objectivo=%s, refeicoes por dia=%d.
             Slots que o pool deve cobrir: %s.
 
-            Ingredientes elegiveis para compor (usa apenas estes ids):
+            Ingredientes elegiveis para compor receitas novas (usa apenas estes ids):
             %s
 
-            Receitas elegiveis apenas como inspiracao de estilo:
+            Receitas ja registadas e elegiveis, reaproveitaveis por recipeId:
             %s
             """.formatted(
                 profile == null || profile.goal() == null ? "nao definido" : profile.goal(),
@@ -1246,6 +1257,17 @@ public class AiMealPlanService {
     }
 
     private record DayMacros(BigDecimal totalKcal, Integer proteinPct, Integer carbsPct, Integer fatPct, Integer fiberPct) {
+    }
+
+    /**
+     * Uma entrada do pool semanal: ou {@code existingRecipeId} (receita
+     * reaproveitada do catalogo do admin) ou {@code draft} (receita nova
+     * gerada a partir de ingredientes) -- exactamente um dos dois e' nao
+     * nulo. {@code mealTag} e' resolvido em ambos os casos (do catalogo ou
+     * do draft) para a contagem de variedade por slot em
+     * {@link #countItemsBySlot}.
+     */
+    private record PoolItem(Long existingRecipeId, GeneratedRecipeDraft draft, String mealTag) {
     }
 
     private record GeneratedRecipeDraft(

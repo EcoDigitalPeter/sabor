@@ -26,6 +26,7 @@ public enum ErrorCode {
     LSA023_RECIPE_INCOMPLETE(HttpStatus.CONFLICT, "Receita incompleta."),
     LSA024_STORE_IN_USE(HttpStatus.CONFLICT, "Esta loja tem lojistas ou encomendas associadas e nao pode ser removida."),
     LSA025_IMAGE_GENERATION_FAILED(HttpStatus.BAD_GATEWAY, "Nao foi possivel gerar a imagem. Tenta novamente."),
+    LSA027_INVALID_PROMPT_FORMAT(HttpStatus.BAD_REQUEST, "Prompt de IA invalido."),
     LSA030_INVALID_ORDER_TRANSITION(HttpStatus.CONFLICT, "Transicao de estado invalida."),
     LSA031_IMPORT_ALREADY_PROCESSED(HttpStatus.CONFLICT, "Este import ja foi aplicado ou nao esta valido para confirmar."),
     LSA026_RECIPE_IN_USE(HttpStatus.CONFLICT, "Esta receita esta a ser usada num plano de refeicoes e nao pode ser eliminada."),

@@ -121,6 +121,7 @@ public class AdHocRecipeService {
     private final RecipeSnapshotFactory recipeSnapshotFactory;
     private final RecipeImageService recipeImageService;
     private final AuditService audit;
+    private final AiPromptService aiPromptService;
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper;
     /** Auto-referencia via proxy (@Lazy self-injection) — mesmo motivo documentado em {@link AiMealPlanService}. */
@@ -140,6 +141,7 @@ public class AdHocRecipeService {
         RecipeSnapshotFactory recipeSnapshotFactory,
         RecipeImageService recipeImageService,
         AuditService audit,
+        AiPromptService aiPromptService,
         ChatClient.Builder chatClientBuilder,
         ObjectMapper objectMapper,
         @Lazy AdHocRecipeService self
@@ -154,6 +156,7 @@ public class AdHocRecipeService {
         this.recipeSnapshotFactory = recipeSnapshotFactory;
         this.recipeImageService = recipeImageService;
         this.audit = audit;
+        this.aiPromptService = aiPromptService;
         this.chatClient = chatClientBuilder.build();
         this.objectMapper = objectMapper;
         this.self = self;
@@ -163,7 +166,7 @@ public class AdHocRecipeService {
     public AdHocRecipeHandle requestGeneration(AdHocRecipeCreateRequest request, CurrentUser actor) {
         AdHocRecipeRequest saved = self.createRequest(request, actor);
         self.generateAsync(saved.id());
-        return AdHocRecipeHandle.from(saved);
+        return AdHocRecipeHandle.from(saved, householdSizeFor(actor));
     }
 
     @Transactional
@@ -355,17 +358,8 @@ public class AdHocRecipeService {
     }
 
     private String systemPrompt() {
-        return """
-            Es um chef assistente que compoe UMA receita nova para um cliente em Mocambique.
-            Usa apenas os ingredientId da paleta de ingredientes elegiveis recebida; nunca inventes
-            ingrediente, nutricao, macros nem ingredientId fora dessa lista. As receitas elegiveis
-            recebidas sao so inspiracao de estilo e tags, nao sao para escolher por id.
-            A receita deve corresponder ao objectivo, a refeicao pedida e as observacoes do cliente.
-            Responde APENAS com JSON, sem texto a volta, no formato:
-            {"name":"...","description":"...","mealTag":"almoco","prepMinutes":20,
-             "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],
-             "steps":["...","..."]}
-            """;
+        return aiPromptService.getContent(PromptKey.ADHOC_SYSTEM)
+            .formatted(aiPromptService.getContent(PromptKey.MEAL_COMPOSITION_RULES));
     }
 
     private String userPrompt(
@@ -467,7 +461,7 @@ public class AdHocRecipeService {
     public AdHocRecipeHandle pollStatus(Long id, CurrentUser actor) {
         AdHocRecipeRequest request = adHocRequests.findByIdAndUserId(id, actor.id())
             .orElseThrow(() -> new ServiceException(ErrorCode.LSA005_NOT_FOUND));
-        return AdHocRecipeHandle.from(request);
+        return AdHocRecipeHandle.from(request, householdSizeFor(actor));
     }
 
     /**
@@ -490,12 +484,24 @@ public class AdHocRecipeService {
 
         entry.applySwap(recipe.id(), recipeSnapshotFactory.from(recipe));
         audit.record(actor, "meal_plan_entry.replaced", "MealPlanEntry", entry.id());
-        return MealPlanEntryResponse.from(entry);
+        return MealPlanEntryResponse.from(entry, householdSizeFor(actor));
     }
 
     private boolean canUseForReplace(Recipe recipe, Long userId) {
         return recipe.status() == RecipeStatus.PUBLISHED
             || (recipe.status() == RecipeStatus.AI_GENERATED && userId.equals(recipe.generatedForUserId()));
+    }
+
+    /**
+     * {@code ClientProfile.householdSize} ("pessoas em casa") do utilizador
+     * autenticado -- {@code 1} quando o perfil ainda nao existe/nao tem o
+     * campo definido, mesmo default de {@link ClientProfile}. Mesmo padrao
+     * de {@code MealPlanService#householdSizeFor}.
+     */
+    private int householdSizeFor(CurrentUser actor) {
+        return clientProfiles.findByUserId(actor.id())
+            .map(ClientProfile::householdSize)
+            .orElse(1);
     }
 
     private String text(JsonNode node, String field) {

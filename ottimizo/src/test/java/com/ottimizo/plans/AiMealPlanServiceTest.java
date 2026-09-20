@@ -83,6 +83,8 @@ class AiMealPlanServiceTest {
     @Mock
     private AuditService audit;
     @Mock
+    private AiPromptService aiPromptService;
+    @Mock
     private ChatClient.Builder chatClientBuilder;
     @Mock
     private ChatClient chatClient;
@@ -107,7 +109,7 @@ class AiMealPlanServiceTest {
         service = new AiMealPlanService(
             mealGenerations, mealPlans, mealPlanDays, mealPlanEntries,
             clientProfiles, recipeCatalogService, ingredientCatalogService, mealFeedbackService, recipeService, recipeSnapshotFactory,
-            recipeImageService, audit, chatClientBuilder, objectMapper, null
+            recipeImageService, audit, aiPromptService, chatClientBuilder, objectMapper, null
         );
         ReflectionTestUtils.setField(service, "self", service);
 
@@ -131,6 +133,23 @@ class AiMealPlanServiceTest {
             .thenReturn(null);
         org.mockito.Mockito.lenient().when(ingredientCatalogService.eligibleFor(any()))
             .thenReturn(List.of());
+        org.mockito.Mockito.lenient().when(aiPromptService.getContent(PromptKey.WEEKLY_POOL_SYSTEM))
+            .thenReturn("""
+                Es um chef planeador que compoe um pool semanal de receitas para Mocambique, combinando
+                o catalogo de receitas ja registadas pelo admin com receitas novas que crias a partir dos
+                ingredientes elegiveis.
+                Cria o pool com pelo menos %d receitas distintas para cada uma das %d refeicoes pedidas
+                (minimo de %d receitas no total) -- isto e' essencial para que nenhuma receita se repita
+                mais de %d vezes na mesma semana. Podes incluir mais do que o minimo se fizer sentido.
+
+                %s
+
+                Responde APENAS com JSON, sem texto a volta, no formato:
+                {"recipes":[{"recipeId":null,"name":"...","description":"...","mealTag":"almoco","prepMinutes":20,
+                  "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],"steps":["...","..."]}]}
+                """);
+        org.mockito.Mockito.lenient().when(aiPromptService.getContent(PromptKey.MEAL_COMPOSITION_RULES))
+            .thenReturn("Regras de composicao.");
     }
 
     // ---- guardas sincronas (createGeneration) ------------------------------
@@ -358,7 +377,7 @@ class AiMealPlanServiceTest {
         var systemCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(requestSpec, org.mockito.Mockito.atLeastOnce()).system(systemCaptor.capture());
         assertThat(systemCaptor.getAllValues())
-            .anyMatch(prompt -> prompt.contains("pelo menos 3 receitas distintas para cada uma das 2 refeicoes pedidas"));
+            .anyMatch(prompt -> prompt.contains("pelo menos 7 receitas distintas para cada uma das 2 refeicoes pedidas"));
         assertThat(systemCaptor.getAllValues())
             .noneMatch(prompt -> prompt.contains("Cria 6 a 8 receitas"));
         assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
@@ -668,12 +687,28 @@ class AiMealPlanServiceTest {
                "ingredients":[{"ingredientId":7,"quantity":90,"unit":"g"}],"steps":["s"]},
               {"name":"Papaia com iogurte","description":"d","mealTag":"pequeno-almoco","prepMinutes":5,
                "ingredients":[{"ingredientId":7,"quantity":100,"unit":"g"}],"steps":["s"]},
+              {"name":"Pao integral com ovo","description":"d","mealTag":"pequeno-almoco","prepMinutes":8,
+               "ingredients":[{"ingredientId":7,"quantity":85,"unit":"g"}],"steps":["s"]},
+              {"name":"Batata-doce com ovo e abacate","description":"d","mealTag":"pequeno-almoco","prepMinutes":15,
+               "ingredients":[{"ingredientId":7,"quantity":95,"unit":"g"}],"steps":["s"]},
+              {"name":"Aveia com leite e fruta","description":"d","mealTag":"pequeno-almoco","prepMinutes":6,
+               "ingredients":[{"ingredientId":7,"quantity":75,"unit":"g"}],"steps":["s"]},
+              {"name":"Iogurte com granola","description":"d","mealTag":"pequeno-almoco","prepMinutes":4,
+               "ingredients":[{"ingredientId":7,"quantity":70,"unit":"g"}],"steps":["s"]},
               {"name":"Arroz com feijao","description":"d","mealTag":"almoco","prepMinutes":25,
                "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],"steps":["s"]},
               {"name":"Frango grelhado com legumes","description":"d","mealTag":"almoco","prepMinutes":30,
                "ingredients":[{"ingredientId":7,"quantity":180,"unit":"g"}],"steps":["s"]},
               {"name":"Peixe assado com batata-doce","description":"d","mealTag":"almoco","prepMinutes":35,
-               "ingredients":[{"ingredientId":7,"quantity":170,"unit":"g"}],"steps":["s"]}
+               "ingredients":[{"ingredientId":7,"quantity":170,"unit":"g"}],"steps":["s"]},
+              {"name":"Feijoada de legumes","description":"d","mealTag":"almoco","prepMinutes":40,
+               "ingredients":[{"ingredientId":7,"quantity":160,"unit":"g"}],"steps":["s"]},
+              {"name":"Ovos com esparguete integral","description":"d","mealTag":"almoco","prepMinutes":20,
+               "ingredients":[{"ingredientId":7,"quantity":140,"unit":"g"}],"steps":["s"]},
+              {"name":"Carne guisada com mandioca","description":"d","mealTag":"almoco","prepMinutes":45,
+               "ingredients":[{"ingredientId":7,"quantity":190,"unit":"g"}],"steps":["s"]},
+              {"name":"Sopa completa com proteina","description":"d","mealTag":"almoco","prepMinutes":30,
+               "ingredients":[{"ingredientId":7,"quantity":155,"unit":"g"}],"steps":["s"]}
             ]}
             """);
 
@@ -684,7 +719,7 @@ class AiMealPlanServiceTest {
         service.requestGeneration(actor);
 
         verify(callResponseSpec, times(1)).content(); // ja suficiente na 1a tentativa -- nao gasta a 2a
-        verify(recipeService, times(6)).createGenerated(eq(USER_ID), anyString(), anyString(), anyString(), any(), any(), any());
+        verify(recipeService, times(14)).createGenerated(eq(USER_ID), anyString(), anyString(), anyString(), any(), any(), any());
         assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
     }
 

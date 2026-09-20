@@ -18,6 +18,7 @@ import com.ottimizo.catalog.MealFeedbackService;
 import com.ottimizo.catalog.Recipe;
 import com.ottimizo.catalog.RecipeCatalogService;
 import com.ottimizo.catalog.RecipeImageService;
+import com.ottimizo.catalog.RecipeIngredient;
 import com.ottimizo.catalog.RecipeIngredientRequest;
 import com.ottimizo.catalog.RecipeService;
 import com.ottimizo.catalog.RecipeSnapshotFactory;
@@ -26,6 +27,7 @@ import com.ottimizo.common.error.ErrorCode;
 import com.ottimizo.common.error.ServiceException;
 import com.ottimizo.common.security.CurrentUser;
 import com.ottimizo.common.security.Role;
+import com.ottimizo.profile.ClientProfile;
 import com.ottimizo.profile.ClientProfileRepository;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -71,6 +73,8 @@ class AdHocRecipeServiceTest {
     @Mock
     private AuditService audit;
     @Mock
+    private AiPromptService aiPromptService;
+    @Mock
     private ChatClient.Builder chatClientBuilder;
     @Mock
     private ChatClient chatClient;
@@ -91,10 +95,23 @@ class AdHocRecipeServiceTest {
     void setUp() {
         lenient().when(chatClientBuilder.build()).thenReturn(chatClient);
         lenient().when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L)));
+        lenient().when(aiPromptService.getContent(PromptKey.ADHOC_SYSTEM)).thenReturn("""
+            Es um chef assistente que compoe UMA receita nova para um cliente em Mocambique.
+            Usa apenas os ingredientId da paleta de ingredientes elegiveis recebida.
+
+            %s
+
+            Responde APENAS com JSON, sem texto a volta, no formato:
+            {"name":"...","description":"...","mealTag":"almoco","prepMinutes":20,
+             "ingredients":[{"ingredientId":7,"quantity":150,"unit":"g"}],
+             "steps":["...","..."]}
+            """);
+        lenient().when(aiPromptService.getContent(PromptKey.MEAL_COMPOSITION_RULES))
+            .thenReturn("Regras de composicao.");
         service = new AdHocRecipeService(
             adHocRequests, mealPlanEntries, clientProfiles, recipeCatalogService,
             ingredientCatalogService, mealFeedbackService, recipeService, recipeSnapshotFactory, recipeImageService,
-            audit, chatClientBuilder, objectMapper, null
+            audit, aiPromptService, chatClientBuilder, objectMapper, null
         );
         ReflectionTestUtils.setField(service, "self", service);
     }
@@ -329,6 +346,25 @@ class AdHocRecipeServiceTest {
         assertThat(handle.status()).isEqualTo(MealGenerationStatus.GENERATING);
     }
 
+    @Test
+    void pollStatus_scalesReadyRecipeSnapshotIngredients_byProfileHouseholdSize() {
+        CurrentUser actor = clientUser(USER_A);
+        AdHocRecipeRequest request = adHocRecipeRequest(USER_A, 500L);
+        Recipe recipe = recipeWithId(9L);
+        recipe.replaceIngredients(List.of(new RecipeIngredient(ingredientWithId(7L), BigDecimal.valueOf(100), "g")));
+        request.markReady(recipeSnapshotFactory.from(recipe));
+        when(adHocRequests.findByIdAndUserId(500L, USER_A)).thenReturn(Optional.of(request));
+        ClientProfile profile = new ClientProfile(USER_A);
+        ReflectionTestUtils.setField(profile, "householdSize", 4);
+        when(clientProfiles.findByUserId(USER_A)).thenReturn(Optional.of(profile));
+
+        AdHocRecipeHandle handle = service.pollStatus(500L, actor);
+
+        assertThat(handle.recipe().get("ingredients").get(0).get("quantity").asDouble()).isEqualTo(400.0);
+        // gravado no pedido: sempre por 1 pessoa, nunca a quantidade ja escalada.
+        assertThat(request.recipeSnapshot().get("ingredients").get(0).get("quantity").asDouble()).isEqualTo(100.0);
+    }
+
     // ---- replaceEntry ("guardar num dia") --------------------------------------
 
     @Test
@@ -410,6 +446,26 @@ class AdHocRecipeServiceTest {
         assertThat(response.recipe().get("recipeId").asLong()).isEqualTo(9L);
         assertThat(entry.recipeId()).isEqualTo(9L);
         assertThat(entry.feedback()).isEqualTo(EntryFeedback.NONE);
+    }
+
+    @Test
+    void replaceEntry_scalesReturnedRecipeIngredients_byProfileHouseholdSize() {
+        CurrentUser actor = clientUser(USER_A);
+        MealPlanEntry entry = mealPlanEntry(USER_A, 1000L);
+        when(mealPlanEntries.findByIdWithOwnership(1000L)).thenReturn(Optional.of(entry));
+        Recipe published = recipeWithId(9L);
+        published.publish();
+        published.replaceIngredients(List.of(new RecipeIngredient(ingredientWithId(7L), BigDecimal.valueOf(100), "g")));
+        when(recipeService.get(9L)).thenReturn(published);
+        ClientProfile profile = new ClientProfile(USER_A);
+        ReflectionTestUtils.setField(profile, "householdSize", 2);
+        when(clientProfiles.findByUserId(USER_A)).thenReturn(Optional.of(profile));
+
+        MealPlanEntryResponse response = service.replaceEntry(1000L, 9L, actor);
+
+        assertThat(response.recipe().get("ingredients").get(0).get("quantity").asDouble()).isEqualTo(200.0);
+        // gravado na entrada: sempre por 1 pessoa, nunca a quantidade ja escalada.
+        assertThat(entry.recipeSnapshot().get("ingredients").get(0).get("quantity").asDouble()).isEqualTo(100.0);
     }
 
     // ---- fixtures -----------------------------------------------------------

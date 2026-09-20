@@ -13,13 +13,13 @@ public record MealPlanDayResponse(
     List<MealPlanEntryResponse> entries
 ) {
 
-    public static MealPlanDayResponse from(MealPlanDay day, List<MealPlanEntry> entries) {
+    public static MealPlanDayResponse from(MealPlanDay day, List<MealPlanEntry> entries, int householdSize) {
         return new MealPlanDayResponse(
             day.date(),
             day.weekday(),
             day.totalKcal(),
             MacrosResponse.from(day),
-            entries.stream().map(MealPlanEntryResponse::from).toList()
+            entries.stream().map(entry -> MealPlanEntryResponse.from(entry, householdSize)).toList()
         );
     }
 }

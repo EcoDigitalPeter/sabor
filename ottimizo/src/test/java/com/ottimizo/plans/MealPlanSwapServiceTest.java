@@ -9,9 +9,11 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.ottimizo.catalog.Ingredient;
 import com.ottimizo.catalog.MealFeedbackService;
 import com.ottimizo.catalog.Recipe;
 import com.ottimizo.catalog.RecipeCatalogService;
+import com.ottimizo.catalog.RecipeIngredient;
 import com.ottimizo.catalog.RecipeSnapshotFactory;
 import com.ottimizo.catalog.RecipeSwapReasonRepository;
 import com.ottimizo.common.error.ErrorCode;
@@ -227,6 +229,36 @@ class MealPlanSwapServiceTest {
         service.swap(1000L, actor, false, null);
 
         org.mockito.Mockito.verify(recipeCatalogService).eligibleFor(profile, Set.of(7L), Set.of(8L));
+    }
+
+    // ---- householdSize -------------------------------------------------------
+
+    @Test
+    void swap_scalesReturnedSnapshotIngredients_byProfileHouseholdSize_butKeepsStoredSnapshotUnscaled() {
+        CurrentUser actor = clientUser(USER_A);
+        MealPlanEntry entry = mealPlanEntry(USER_A, 1000L, 500);
+        when(mealPlanEntries.findByIdWithOwnership(1000L)).thenReturn(Optional.of(entry));
+        ClientProfile profile = new ClientProfile(USER_A);
+        ReflectionTestUtils.setField(profile, "householdSize", 2);
+        when(clientProfiles.findByUserId(USER_A)).thenReturn(Optional.of(profile));
+        when(mealFeedbackService.likedRecipeIds(USER_A)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_A)).thenReturn(Set.of());
+
+        Ingredient arroz = new Ingredient(
+            "Arroz", "CEREAIS_E_FARINHAS", "kg", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null
+        );
+        ReflectionTestUtils.setField(arroz, "id", 1L);
+        Recipe alternative = recipeWithKcal(9L, 500);
+        alternative.replaceIngredients(List.of(new RecipeIngredient(arroz, BigDecimal.valueOf(100), "g")));
+        when(recipeCatalogService.eligibleFor(any(), anySet(), anySet())).thenReturn(List.of(alternative));
+
+        SwapResponse proposed = service.swap(1000L, actor, false, null);
+        assertThat(proposed.alternative().recipe().get("ingredients").get(0).get("quantity").asDouble()).isEqualTo(200.0);
+
+        SwapResponse applied = service.swap(1000L, actor, true, null);
+        assertThat(applied.alternative().recipe().get("ingredients").get(0).get("quantity").asDouble()).isEqualTo(200.0);
+        // gravado na entrada: sempre por 1 pessoa, nunca a quantidade ja escalada.
+        assertThat(entry.recipeSnapshot().get("ingredients").get(0).get("quantity").asDouble()).isEqualTo(100.0);
     }
 
     // ---- fixtures -----------------------------------------------------------

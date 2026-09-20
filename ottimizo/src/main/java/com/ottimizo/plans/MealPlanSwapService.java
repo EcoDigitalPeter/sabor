@@ -79,12 +79,17 @@ public class MealPlanSwapService {
             .filter(e -> e.day().mealPlan().userId().equals(actor.id()))
             .orElseThrow(() -> new ServiceException(ErrorCode.LSA005_NOT_FOUND));
 
-        Recipe alternative = findAlternative(entry, actor.id());
+        ClientProfile profile = clientProfiles.findByUserId(actor.id()).orElse(null);
+        int householdSize = profile == null || profile.householdSize() == null ? 1 : profile.householdSize();
+        Recipe alternative = findAlternative(entry, actor.id(), profile);
 
-        JsonNode snapshot = recipeSnapshotFactory.from(alternative);
+        // rawSnapshot representa sempre 1 pessoa -- e' o que fica gravado na entrada
+        // (applySwap abaixo); scaledSnapshot e' so' para a resposta ao cliente.
+        JsonNode rawSnapshot = recipeSnapshotFactory.from(alternative);
+        JsonNode scaledSnapshot = RecipeSnapshotFactory.scaleIngredients(rawSnapshot, householdSize);
 
         if (!confirm) {
-            return SwapResponse.proposed(snapshot);
+            return SwapResponse.proposed(scaledSnapshot);
         }
 
         if (reason != null && !reason.isBlank()) {
@@ -96,17 +101,16 @@ public class MealPlanSwapService {
         // receita. ShoppingList/ShoppingListService ainda nao existem nesta branch (cartao
         // irmao BE-C06, pode estar a correr em paralelo numa worktree diferente); nao criar
         // aqui para nao colidir com esse trabalho.
-        entry.applySwap(alternative.id(), snapshot);
+        entry.applySwap(alternative.id(), rawSnapshot);
 
-        return SwapResponse.applied(snapshot);
+        return SwapResponse.applied(scaledSnapshot);
     }
 
-    private Recipe findAlternative(MealPlanEntry entry, Long userId) {
+    private Recipe findAlternative(MealPlanEntry entry, Long userId, ClientProfile profile) {
         BigDecimal currentKcal = currentKcal(entry);
         BigDecimal minKcal = currentKcal == null ? null : currentKcal.multiply(MIN_FACTOR);
         BigDecimal maxKcal = currentKcal == null ? null : currentKcal.multiply(MAX_FACTOR);
 
-        ClientProfile profile = clientProfiles.findByUserId(userId).orElse(null);
         Set<Long> liked = mealFeedbackService.likedRecipeIds(userId);
         Set<Long> disliked = mealFeedbackService.dislikedRecipeIds(userId);
 

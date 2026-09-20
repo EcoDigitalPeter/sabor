@@ -1,8 +1,10 @@
 package com.ottimizo.catalog;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.math.BigDecimal;
 import org.springframework.stereotype.Component;
 
 /**
@@ -74,5 +76,43 @@ public class RecipeSnapshotFactory {
         });
 
         return node;
+    }
+
+    /**
+     * Escala {@code ingredients[].quantity} e {@code estimatedCostMt} de um
+     * {@code RecipeSnapshot} ja construido por {@code householdSize} (F1-CLI
+     * "pessoas em casa", {@code ClientProfile.householdSize}) -- {@code kcal}
+     * e {@code macros} ficam sempre inalterados, pois representam a nutricao
+     * da pessoa do perfil, nao da casa toda. Nunca escala no momento em que o
+     * snapshot e gravado ({@link #from(Recipe)}) -- so' na resposta ao
+     * cliente, para {@code Recipe}/{@code RecipeIngredient} (catalogo
+     * partilhado entre utilizadores) e o proprio {@code recipe_snapshot}
+     * gravado continuarem sempre a representar 1 pessoa.
+     */
+    public static JsonNode scaleIngredients(JsonNode snapshot, int householdSize) {
+        if (snapshot == null || householdSize <= 1) {
+            return snapshot;
+        }
+        BigDecimal factor = BigDecimal.valueOf(householdSize);
+        ObjectNode copy = snapshot.deepCopy();
+
+        JsonNode estimatedCostMt = copy.path("estimatedCostMt");
+        if (estimatedCostMt.isNumber()) {
+            copy.put("estimatedCostMt", estimatedCostMt.decimalValue().multiply(factor));
+        }
+
+        JsonNode ingredients = copy.path("ingredients");
+        if (ingredients.isArray()) {
+            for (JsonNode ingredientNode : ingredients) {
+                if (ingredientNode instanceof ObjectNode ingredientObject) {
+                    JsonNode quantity = ingredientObject.path("quantity");
+                    if (quantity.isNumber()) {
+                        ingredientObject.put("quantity", quantity.decimalValue().multiply(factor));
+                    }
+                }
+            }
+        }
+
+        return copy;
     }
 }
