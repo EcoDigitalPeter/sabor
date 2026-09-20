@@ -162,8 +162,17 @@ public class StoreRankingService {
                 response.add(new StoreOptionResponse(
                     store.id(),
                     store.name(),
-                    store.addressText(),
+                    store.province(),
+                    store.city(),
+                    store.neighborhood(),
+                    store.addressLine(),
+                    store.contact(),
                     store.deliveryAvailable(),
+                    store.rating(),
+                    store.openingHoursText(),
+                    store.averagePriceLevel(),
+                    store.latitude(),
+                    store.longitude(),
                     rank++,
                     item.path("reason").asText()
                 ));
