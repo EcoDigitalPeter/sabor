@@ -31,7 +31,7 @@ const ibmPlexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Ottimizo — o teu plano alimentar, feito para a tua vida",
+  title: "Ottimizzo — o teu plano alimentar, feito para a tua vida",
   manifest: "/manifest.webmanifest",
 };
 

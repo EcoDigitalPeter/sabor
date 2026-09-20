@@ -23,7 +23,7 @@ export function LojaSidebar() {
 
   return (
     <nav aria-label="Navegação da loja" className={styles.sidebar}>
-      <div className={styles.brand}>Ottimizo</div>
+      <div className={styles.brand}>Ottimizzo</div>
 
       <ul className={styles.list}>
         {LOJA_NAV_ITEMS.map(({ href, label, Icon }) => {

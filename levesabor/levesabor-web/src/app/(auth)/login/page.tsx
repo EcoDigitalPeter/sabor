@@ -94,7 +94,7 @@ export default function LoginPage() {
               color: "var(--ink)",
             }}
           >
-            Ottimizo
+            Ottimizzo
           </span>
         </div>
 

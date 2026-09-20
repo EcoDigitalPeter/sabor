@@ -1,4 +1,4 @@
-# Ottimizo — descrição do produto para design (Google Stitch)
+# Ottimizzo — descrição do produto para design (Google Stitch)
 
 > Este documento existe para alimentar uma ferramenta de design de UI por IA (Google Stitch) e obter sugestões de ecrãs. Cobre o produto completo: visão geral, as 4 personas e as suas funcionalidades esperadas, o mapa de ecrãs, o design system, a linguagem visual, conteúdo real de exemplo, componentes já existentes e onde o valor de novas sugestões é maior.
 
@@ -6,7 +6,7 @@
 
 ## 1. Visão geral do produto
 
-**Ottimizo** é uma app web (mobile-first) de planeamento alimentar por inteligência artificial, feita para Moçambique. Gera planos alimentares semanais personalizados — com receitas de pratos moçambicanos reais (não comida genérica ocidental) — adaptados ao objetivo, condição de saúde, alergias, orçamento e nº de refeições/dia de cada pessoa, e produz automaticamente a lista de compras correspondente.
+**Ottimizzo** é uma app web (mobile-first) de planeamento alimentar por inteligência artificial, feita para Moçambique. Gera planos alimentares semanais personalizados — com receitas de pratos moçambicanos reais (não comida genérica ocidental) — adaptados ao objetivo, condição de saúde, alergias, orçamento e nº de refeições/dia de cada pessoa, e produz automaticamente a lista de compras correspondente.
 
 **Contexto que molda o design:**
 - **Dados móveis caros e limitados** — a app tem de funcionar bem em rede fraca, com pouco peso de imagem/JS, e o dashboard principal funciona offline depois de carregado.

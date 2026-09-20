@@ -59,7 +59,7 @@ mesmo por fazer: a faixa `INT-*` (este checklist) e o item avançado do pom.xml 
       export SUPABASE_JWT_ISSUER=...
       export SUPABASE_JWKS_URI=...
       ```
-- [ ] **Confirmar arranque limpo**: procura no log `Started OttimizoApplication` (sem
+- [ ] **Confirmar arranque limpo**: procura no log `Started OttimizzoApplication` (sem
       `SchemaManagementException` nem `BeanCreationException`).
 - [ ] **Smoke test manual mínimo** (sem frontend): `curl http://localhost:8080/api/v1/health` →
       200; `curl http://localhost:8080/v3/api-docs` → JSON do OpenAPI real.

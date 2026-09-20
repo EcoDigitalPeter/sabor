@@ -1,4 +1,4 @@
-# Ottimizo — Quadro Backend Spring Boot + Supabase
+# Ottimizzo — Quadro Backend Spring Boot + Supabase
 
 > Quadro operacional para implementar o backend separado em **Spring Boot + Spring AI**, usando **Supabase Database, Auth e Realtime**. Este quadro parte do frontend real (`levesabor-web`) e substitui a orientação antiga de backend em Next.js Route Handlers.
 

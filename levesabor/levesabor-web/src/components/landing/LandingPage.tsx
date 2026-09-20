@@ -122,7 +122,7 @@ export function LandingPage() {
           <div className={styles.heroCopy}>
             <h1 className={styles.heroTitle}>Alimentação inteligente, pensada para ti.</h1>
             <p className={styles.heroSubtitle}>
-              Diz-nos o teu objectivo, as tuas preferências alimentares e o teu orçamento. A Ottimizo cria um plano semanal com
+              Diz-nos o teu objectivo, as tuas preferências alimentares e o teu orçamento. A Ottimizzo cria um plano semanal com
               refeições reais — ajustado a ti.
             </p>
             <div className={styles.heroActions}>
@@ -140,7 +140,7 @@ export function LandingPage() {
               Grátis · sem cartão · 2 minutos
             </p>
             <p className={styles.heroDisclaimer}>
-              A Ottimizo não substitui o teu médico ou nutricionista — trabalha sempre a par de quem já cuida da
+              A Ottimizzo não substitui o teu médico ou nutricionista — trabalha sempre a par de quem já cuida da
               tua saúde.
             </p>
           </div>
@@ -221,7 +221,7 @@ export function LandingPage() {
 
       <section className={styles.section}>
         <div className={styles.sectionInner}>
-          <h2 className={styles.sectionTitle}>Pede. A Ottimizo responde.</h2>
+          <h2 className={styles.sectionTitle}>Pede. A Ottimizzo responde.</h2>
           <p className={styles.sectionLead}>Exemplos reais do tipo de pedido que podes fazer — e do que recebes de volta.</p>
           <div className={styles.orderGrid}>
             {ORDER_CARDS.map((card, index) => (
@@ -232,7 +232,7 @@ export function LandingPage() {
                     <p className={styles.orderPedido}>&ldquo;{card.pedido}&rdquo;</p>
                   </div>
                   <div className={styles.orderResponse}>
-                    <p className={styles.orderLabelResponse}>Ottimizo diz</p>
+                    <p className={styles.orderLabelResponse}>Ottimizzo diz</p>
                     <p className={styles.orderDish}>{card.dish}</p>
                     <div className={styles.orderChips}>
                       {card.chips.map((chip) => (
@@ -284,7 +284,7 @@ export function LandingPage() {
           <div>
             <p className={styles.trustEyebrowGreen}>A nossa visão</p>
             <p className={styles.trustVision}>
-              Criámos a Ottimizo para transformar essa decisão num processo simples — um assistente inteligente
+              Criámos a Ottimizzo para transformar essa decisão num processo simples — um assistente inteligente
               que ajuda cada pessoa a planear refeições, cozinhar melhor, comprar apenas o necessário e cuidar da
               sua alimentação de forma personalizada.
             </p>
@@ -296,14 +296,14 @@ export function LandingPage() {
               orçamento, da experiência na cozinha ou do objectivo de cada pessoa.
             </p>
             <p className={styles.trustVision}>
-              A Ottimizo não substitui médicos nem nutricionistas — complementa o seu trabalho, ajudando cada
+              A Ottimizzo não substitui médicos nem nutricionistas — complementa o seu trabalho, ajudando cada
               pessoa a tomar melhores decisões todos os dias.
             </p>
           </div>
           <div>
             <p className={styles.trustEyebrow}>Em desenvolvimento aberto</p>
             <p className={styles.trustVision}>
-              A Ottimizo está em construção — ainda sem utilizadores, sem promessas infladas. Os primeiros a
+              A Ottimizzo está em construção — ainda sem utilizadores, sem promessas infladas. Os primeiros a
               entrar moldam o produto: cada feedback chega diretamente à equipa.
             </p>
             <a href="mailto:ola@ottimizo.ai" className={styles.trustContact}>
@@ -342,7 +342,7 @@ export function LandingPage() {
                 nutricionista particular.
               </p>
               <p className={styles.footerDisclaimer}>
-                A Ottimizo não substitui aconselhamento médico ou nutricional profissional. Consulta sempre o
+                A Ottimizzo não substitui aconselhamento médico ou nutricional profissional. Consulta sempre o
                 teu médico antes de mudanças significativas na tua alimentação, sobretudo se tiveres uma condição de
                 saúde diagnosticada.
               </p>
@@ -354,7 +354,7 @@ export function LandingPage() {
               </a>
             </div>
           </div>
-          <p className={styles.footerCopyright}>© 2026 Ottimizo</p>
+          <p className={styles.footerCopyright}>© 2026 Ottimizzo</p>
         </div>
       </footer>
     </div>

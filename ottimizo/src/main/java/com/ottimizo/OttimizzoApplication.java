@@ -14,9 +14,9 @@ import org.springframework.scheduling.annotation.EnableAsync;
 @EnableJpaAuditing
 @EnableAsync
 @SpringBootApplication
-public class OttimizoApplication {
+public class OttimizzoApplication {
 
     public static void main(String[] args) {
-        SpringApplication.run(OttimizoApplication.class, args);
+        SpringApplication.run(OttimizzoApplication.class, args);
     }
 }

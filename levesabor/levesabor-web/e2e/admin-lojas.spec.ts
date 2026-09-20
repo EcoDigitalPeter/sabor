@@ -2,7 +2,7 @@
 // Cobre: lista + pesquisa, criação com sucesso, bloqueio de duplicado (LSA006), suspender/reativar.
 import { test, expect, type Page } from "@playwright/test";
 
-// Login mock: "admin@ottimizo.mz" entra sempre como o admin fixture "Equipa Ottimizo"
+// Login mock: "admin@ottimizo.mz" entra sempre como o admin fixture "Equipa Ottimizzo"
 // (ver src/mocks/fixtures.ts DEFAULT_ADMIN_USER); qualquer password é aceite.
 async function loginAsAdmin(page: Page) {
   await page.goto("/login");

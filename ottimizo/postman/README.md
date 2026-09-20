@@ -1,8 +1,8 @@
-# Colecao Postman — Ottimizo Backend
+# Colecao Postman — Ottimizzo Backend
 
 ## Importar
 
-1. Postman -> Import -> `Ottimizo.postman_collection.json`.
+1. Postman -> Import -> `Ottimizzo.postman_collection.json`.
 2. Abre a colecao -> separador **Variables** -> preenche `test_password` com a
    password da conta de teste (`teste.integracao.1787308566098@gmail.com`).
    Nao esta gravada no ficheiro de proposito.

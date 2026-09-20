@@ -119,7 +119,7 @@ export default function RegistoPage() {
               color: "var(--ink)",
             }}
           >
-            Ottimizo
+            Ottimizzo
           </span>
         </div>
 

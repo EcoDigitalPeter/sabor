@@ -1,4 +1,4 @@
-# Ottimizo — Implementação
+# Ottimizzo — Implementação
 
 Monorepo de implementação. Toda a documentação de referência vive em [`../docs/plano/`](../docs/plano/):
 o quadro de tarefas é o [`tasks.md`](../docs/plano/tasks.md) (**frontend primeiro, backend depois**).

@@ -49,13 +49,13 @@ test.describe("Admin — Utilizadores", () => {
   test("bloqueia suspender o último administrador ativo (LSA022)", async ({ page }) => {
     await loginAsAdmin(page);
     await goToUtilizadores(page);
-    // "Equipa Ottimizo" (id 2) é o único ADMIN ACTIVE na seed — ver src/mocks/fixtures.ts ADMIN_USERS.
-    // getByText("Equipa Ottimizo") também apanharia o nome do admin na AdminTopbar — usa a linha
+    // "Equipa Ottimizzo" (id 2) é o único ADMIN ACTIVE na seed — ver src/mocks/fixtures.ts ADMIN_USERS.
+    // getByText("Equipa Ottimizzo") também apanharia o nome do admin na AdminTopbar — usa a linha
     // clicável da tabela (role="button", ver DataTable.tsx) para desambiguar.
-    await page.getByRole("button", { name: /Equipa Ottimizo/ }).click();
+    await page.getByRole("button", { name: /Equipa Ottimizzo/ }).click();
     await page.waitForURL(/\/admin\/utilizadores\/\d+/);
 
-    await expect(page.getByRole("heading", { name: "Equipa Ottimizo" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Equipa Ottimizzo" })).toBeVisible();
     await page.getByRole("button", { name: "Suspender" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Suspender" }).click();
 

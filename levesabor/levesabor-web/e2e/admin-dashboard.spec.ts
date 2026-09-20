@@ -11,7 +11,7 @@ test.describe("Admin — Dashboard", () => {
 
     await page.waitForURL("**/admin");
 
-    await expect(page.getByText("Equipa Ottimizo")).toBeVisible();
+    await expect(page.getByText("Equipa Ottimizzo")).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Navegação admin" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();

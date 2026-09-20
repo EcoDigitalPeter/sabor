@@ -10,11 +10,11 @@ const FAQS = [
   },
   {
     q: "Funciona com pouco dado móvel ou internet instável?",
-    a: "É uma prioridade de design: a Ottimizo está a ser pensada para pesar pouco em dados, com os planos gerados a ficarem guardados no teu telemóvel.",
+    a: "É uma prioridade de design: a Ottimizzo está a ser pensada para pesar pouco em dados, com os planos gerados a ficarem guardados no teu telemóvel.",
   },
   {
     q: "Isto substitui o meu nutricionista ou médico?",
-    a: "Não, nunca. A Ottimizo é uma ferramenta de apoio — as decisões sobre a tua saúde continuam sempre com o teu médico ou nutricionista.",
+    a: "Não, nunca. A Ottimizzo é uma ferramenta de apoio — as decisões sobre a tua saúde continuam sempre com o teu médico ou nutricionista.",
   },
   {
     q: "Preciso de experiência na cozinha?",
@@ -30,7 +30,7 @@ const FAQS = [
   },
   {
     q: "Quando posso começar a usar?",
-    a: "Já — a Ottimizo está em acesso antecipado. Cria a tua conta e recebe o teu primeiro plano em minutos.",
+    a: "Já — a Ottimizzo está em acesso antecipado. Cria a tua conta e recebe o teu primeiro plano em minutos.",
   },
   {
     q: "A IA cria refeições ou usa refeições reais?",

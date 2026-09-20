@@ -25,10 +25,10 @@ const GOAL_LABELS: Record<Goal, string> = {
 const GOAL_ORDER: Goal[] = ["perda", "manter", "massa", "condicao"];
 
 const GOAL_INTROS: Record<Goal, string> = {
-  perda: "Para emagrecer, a Ottimizo sugere:",
-  manter: "Para o teu dia a dia, a Ottimizo sugere:",
-  massa: "Para ganhar massa, a Ottimizo sugere:",
-  condicao: "Para gerir a tua condição, a Ottimizo sugere:",
+  perda: "Para emagrecer, a Ottimizzo sugere:",
+  manter: "Para o teu dia a dia, a Ottimizzo sugere:",
+  massa: "Para ganhar massa, a Ottimizzo sugere:",
+  condicao: "Para gerir a tua condição, a Ottimizzo sugere:",
 };
 
 const CONDITION_OPTIONS: { key: Condition; label: string }[] = [
@@ -314,7 +314,7 @@ function FreeformFlow() {
 
       {step === "result" && match && (
         <ResultCard
-          intro={`Para "${submittedText}", a Ottimizo sugere:`}
+          intro={`Para "${submittedText}", a Ottimizzo sugere:`}
           plan={buildPlan(match.goal, match.condition)}
           onReset={reset}
         />

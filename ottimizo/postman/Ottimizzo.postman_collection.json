@@ -1,7 +1,7 @@
 {
   "info": {
     "_postman_id": "ottimizo-backend-collection",
-    "name": "Ottimizo Backend (ottimizo)",
+    "name": "Ottimizzo Backend (ottimizo)",
     "description": "Colecao Postman para o backend Java/Spring Boot do Ottimizzo (com.ottimizo, /api/v1/**). Login faz-se via Supabase Auth (nao contra o backend) e o token e guardado automaticamente na variavel de colecao {{access_token}}, usada por Bearer Auth em todos os outros pedidos. Ver README.md ao lado deste ficheiro.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
