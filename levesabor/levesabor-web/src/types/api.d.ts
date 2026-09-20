@@ -442,6 +442,70 @@ export interface paths {
         patch: operations["setStoreStatus"];
         trace?: never;
     };
+    "/admin/ai-prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listAiPrompts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai-prompts/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getAiPrompt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai-prompts/{key}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["draftAiPrompt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai-prompts/{key}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["approveAiPrompt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/loja/products": {
         parameters: {
             query?: never;
@@ -896,6 +960,8 @@ export interface components {
             haveQuantity?: number;
             /** @description Origem do item: `MANUAL` sobrevive a regenerações do plano; `PLANO` é recalculado a cada agregação. @enum {string} */
             origin?: "PLANO" | "MANUAL";
+            packagesToBuy?: number | null;
+            purchaseUnitLabel?: string | null;
         };
         ShoppingList: {
             /** Format: int64 */
@@ -953,6 +1019,40 @@ export interface components {
             /** @enum {string} */
             status: "ACTIVE" | "SUSPENDED";
         };
+        AiPromptHistory: {
+            content?: string;
+            instruction?: string | null;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        AiPrompt: {
+            promptKey?: "WEEKLY_POOL_SYSTEM" | "ADHOC_SYSTEM" | "MEAL_COMPOSITION_RULES";
+            content?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+            history?: components["schemas"]["AiPromptHistory"][] | null;
+        };
+        AiPromptDraftRequest: {
+            instruction: string;
+        };
+        AiPromptDraftResponse: {
+            promptKey?: "WEEKLY_POOL_SYSTEM" | "ADHOC_SYSTEM" | "MEAL_COMPOSITION_RULES";
+            currentContent?: string;
+            draftContent?: string;
+        };
+        AiPromptApproveRequest: {
+            content: string;
+            instruction?: string | null;
+        };
+        AiPromptEnvelope: components["schemas"]["ApiResponseVoid"] & {
+            data?: components["schemas"]["AiPrompt"];
+        };
+        AiPromptListEnvelope: components["schemas"]["ApiResponseVoid"] & {
+            data?: components["schemas"]["AiPrompt"][];
+        };
+        AiPromptDraftEnvelope: components["schemas"]["ApiResponseVoid"] & {
+            data?: components["schemas"]["AiPromptDraftResponse"];
+        };
         /** @enum {string} */
         StorePriceLevel: "BAIXO" | "MEDIO" | "ALTO";
         Store: {
@@ -978,6 +1078,25 @@ export interface components {
             /** @description FE-Y08 (ago/2026) — coordenadas para o mapa ilustrativo da escolha de loja. */
             longitude?: number | null;
         };
+        StoreOptionResponse: {
+            /** Format: int64 */
+            id?: number;
+            name?: string;
+            province?: string | null;
+            city?: string | null;
+            neighborhood?: string | null;
+            addressLine?: string | null;
+            contact?: string | null;
+            deliveryAvailable?: boolean;
+            rating?: number | null;
+            openingHoursText?: string | null;
+            averagePriceLevel?: components["schemas"]["StorePriceLevel"] | null;
+            latitude?: number | null;
+            longitude?: number | null;
+            /** Format: int32 */
+            rank?: number;
+            reason?: string;
+        };
         StoreRequest: {
             name: string;
             city: string;
@@ -1002,6 +1121,9 @@ export interface components {
             data?: components["schemas"]["PageResponse"] & {
                 items?: components["schemas"]["Store"][];
             };
+        };
+        StoreOptionResponseListEnvelope: components["schemas"]["ApiResponseVoid"] & {
+            data?: components["schemas"]["StoreOptionResponse"][];
         };
         /** @enum {string} */
         OrderStatus: "PENDENTE" | "ACEITE" | "EM_PREPARACAO" | "PRONTA" | "CONCLUIDA" | "RECUSADA" | "CANCELADA";
@@ -1166,6 +1288,8 @@ export interface components {
             fatPer100g?: number;
             fiberPer100g?: number;
             referencePriceMt?: number | null;
+            purchaseUnitLabel?: string | null;
+            unitsPerPackage?: number | null;
             active?: boolean;
             containsGluten?: boolean;
         };
@@ -1179,6 +1303,8 @@ export interface components {
             fatPer100g?: number;
             fiberPer100g?: number;
             referencePriceMt?: number | null;
+            purchaseUnitLabel?: string | null;
+            unitsPerPackage?: number | null;
             /** @default true */
             active: boolean;
             containsGluten: boolean;
@@ -1768,7 +1894,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StorePageEnvelope"];
+                    "application/json": components["schemas"]["StoreOptionResponseListEnvelope"];
                 };
             };
         };
@@ -2112,6 +2238,100 @@ export interface operations {
                     "application/json": components["schemas"]["StoreEnvelope"];
                 };
             };
+        };
+    };
+    listAiPrompts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiPromptListEnvelope"];
+                };
+            };
+        };
+    };
+    getAiPrompt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiPromptEnvelope"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    draftAiPrompt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiPromptDraftRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiPromptDraftEnvelope"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveAiPrompt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiPromptApproveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiPromptEnvelope"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            404: components["responses"]["NotFound"];
         };
     };
     listProducts: {

@@ -9,11 +9,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Carrot, ChefHat, LayoutDashboard, Store, Users, type LucideIcon } from "lucide-react";
+import { Bot, Carrot, ChefHat, LayoutDashboard, Store, Users, type LucideIcon } from "lucide-react";
 import styles from "./AdminSidebar.module.css";
 
 export type AdminNavItem = {
-  href: "/admin" | "/admin/utilizadores" | "/admin/lojas" | "/admin/receitas" | "/admin/ingredientes";
+  href: "/admin" | "/admin/utilizadores" | "/admin/lojas" | "/admin/receitas" | "/admin/ingredientes" | "/admin/prompts";
   label: string;
   Icon: LucideIcon;
 };
@@ -24,6 +24,7 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { href: "/admin/lojas", label: "Lojas", Icon: Store },
   { href: "/admin/receitas", label: "Receitas", Icon: ChefHat },
   { href: "/admin/ingredientes", label: "Ingredientes", Icon: Carrot },
+  { href: "/admin/prompts", label: "Prompts de IA", Icon: Bot },
 ];
 
 export function AdminSidebar() {
@@ -31,7 +32,7 @@ export function AdminSidebar() {
 
   return (
     <nav aria-label="Navegação admin" className={styles.sidebar}>
-      <div className={styles.brand}>Ottimizo</div>
+      <div className={styles.brand}>Ottimizzo</div>
 
       <ul className={styles.list}>
         {ADMIN_NAV_ITEMS.map(({ href, label, Icon }) => {
