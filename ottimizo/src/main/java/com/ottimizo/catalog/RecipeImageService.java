@@ -125,13 +125,10 @@ public class RecipeImageService {
     }
 
     /**
-     * gpt-image-1-mini (ao contrario dos modelos DALL-E anteriores) so
-     * devolve {@code b64_json}, nunca {@code url} -- confirmado em producao:
-     * {@code getOutput().getUrl()} vinha sempre null, rebentando com NPE em
-     * {@link HttpRecipeImageDownloader#download} ao tentar criar um URI a
-     * partir de null. Preferimos o base64 (decodificado directamente, sem
-     * pedido HTTP extra) e so caimos para download por URL se algum dia um
-     * modelo devolver essa forma em vez da outra.
+     * Preferimos {@code b64_json} (decodificado directamente, sem pedido HTTP
+     * extra) e mantemos fallback por {@code url} para respostas de modelos que
+     * devolvam a imagem nessa forma. Este metodo evita assumir uma forma unica
+     * de resposta do provedor.
      */
     private byte[] extractBytes(Image image) {
         if (image.getB64Json() != null) {
@@ -144,10 +141,23 @@ public class RecipeImageService {
     }
 
     private String prompt(Recipe recipe) {
+        String ingredientNames = recipe.ingredients() == null
+            ? ""
+            : recipe.ingredients().stream()
+                .map(RecipeIngredient::nameSnapshot)
+                .filter(name -> name != null && !name.isBlank())
+                .limit(12)
+                .collect(java.util.stream.Collectors.joining(", "));
+
         return """
             Fotografia de comida, estilo editorial, luz natural, prato mocambicano: %s.
             %s
+            Ingredientes reais do prato, tem de aparecer exactamente estes e nenhum outro: %s.
             Sem texto, sem logotipos, sem pessoas na imagem. Foco no prato servido, fundo simples.
-            """.formatted(recipe.name(), recipe.description() == null ? "" : recipe.description());
+            """.formatted(
+                recipe.name(),
+                recipe.description() == null ? "" : recipe.description(),
+                ingredientNames.isEmpty() ? "segue a descricao acima" : ingredientNames
+            );
     }
 }
