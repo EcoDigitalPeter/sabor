@@ -24,6 +24,7 @@ Variáveis principais:
 - `APP_CORS_ORIGINS`
 - `OPENAI_API_KEY`
 - `OPENAI_CHAT_MODEL`
+- `OPENAI_IMAGE_MODEL` (por omissão: `gpt-image-2.5-flare`; use `gpt-image-2.5-sunburst` para maior qualidade, com geração mais lenta)
 
 ## Primeira fatia implementada
 
