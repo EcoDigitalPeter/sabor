@@ -14,6 +14,8 @@ import {
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import { FormField, formFieldErrorId } from "@/components/ui/FormField";
 import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
+import { CATEGORY_OPTIONS, normalizeShoppingCategory, type ShoppingCategory } from "@/components/ui/CategoryIcon";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
@@ -36,7 +38,9 @@ type FormErrors = Partial<
     | "carbsPer100g"
     | "fatPer100g"
     | "fiberPer100g"
-    | "referencePriceMt",
+    | "referencePriceMt"
+    | "purchaseUnitLabel"
+    | "unitsPerPackage",
     string
   >
 >;
@@ -61,7 +65,7 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
   const idPrefix = useId();
 
   const [name, setName] = useState("");
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useState<ShoppingCategory>(CATEGORY_OPTIONS[0].value);
   const [baseUnit, setBaseUnit] = useState("");
   const [kcalPer100g, setKcalPer100g] = useState("");
   const [proteinPer100g, setProteinPer100g] = useState("");
@@ -69,6 +73,8 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
   const [fatPer100g, setFatPer100g] = useState("");
   const [fiberPer100g, setFiberPer100g] = useState("");
   const [referencePriceMt, setReferencePriceMt] = useState("");
+  const [purchaseUnitLabel, setPurchaseUnitLabel] = useState("");
+  const [unitsPerPackage, setUnitsPerPackage] = useState("");
   const [active, setActive] = useState(true);
   const [containsGluten, setContainsGluten] = useState(false);
   const [errors, setErrors] = useState<FormErrors>({});
@@ -79,7 +85,7 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
   useEffect(() => {
     if (!open) return;
     setName(ingredient?.name ?? "");
-    setCategory(ingredient?.category ?? "");
+    setCategory(ingredient ? normalizeShoppingCategory(ingredient.category) : CATEGORY_OPTIONS[0].value);
     setBaseUnit(ingredient?.baseUnit ?? "");
     setKcalPer100g(toFieldValue(ingredient?.kcalPer100g));
     setProteinPer100g(toFieldValue(ingredient?.proteinPer100g));
@@ -87,6 +93,8 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
     setFatPer100g(toFieldValue(ingredient?.fatPer100g));
     setFiberPer100g(toFieldValue(ingredient?.fiberPer100g));
     setReferencePriceMt(toFieldValue(ingredient?.referencePriceMt));
+    setPurchaseUnitLabel(ingredient?.purchaseUnitLabel ?? "");
+    setUnitsPerPackage(toFieldValue(ingredient?.unitsPerPackage));
     setActive(ingredient?.active ?? true);
     setContainsGluten(ingredient?.containsGluten ?? false);
     setErrors({});
@@ -103,15 +111,19 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
     if (name.trim().length < 2) {
       nextErrors.name = "O nome deve ter pelo menos 2 caracteres.";
     }
-    if (category.trim().length < 2) {
-      nextErrors.category = "Indica a categoria (ex.: Cereais e Farinhas).";
-    }
     if (baseUnit.trim().length === 0) {
       nextErrors.baseUnit = "Indica a unidade base (ex.: kg, unidade).";
     }
     const parsedKcal = parseOptionalNumber(kcalPer100g);
     if (parsedKcal === undefined || parsedKcal < 0) {
       nextErrors.kcalPer100g = "As kcal por 100g devem ser um número ≥ 0.";
+    }
+    const parsedUnitsPerPackage = parseOptionalNumber(unitsPerPackage);
+    if (purchaseUnitLabel.trim() && (parsedUnitsPerPackage === undefined || parsedUnitsPerPackage <= 0)) {
+      nextErrors.unitsPerPackage = "Indica quantas unidades base vem em cada embalagem.";
+    }
+    if (!purchaseUnitLabel.trim() && parsedUnitsPerPackage !== undefined) {
+      nextErrors.purchaseUnitLabel = "Indica a unidade de compra (ex.: pacote).";
     }
     return nextErrors;
   }
@@ -124,7 +136,7 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
 
     const body: IngredientRequest = {
       name: name.trim(),
-      category: category.trim(),
+      category,
       baseUnit: baseUnit.trim(),
       kcalPer100g: parseOptionalNumber(kcalPer100g) ?? 0,
       proteinPer100g: parseOptionalNumber(proteinPer100g) ?? 0,
@@ -132,6 +144,8 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
       fatPer100g: parseOptionalNumber(fatPer100g) ?? 0,
       fiberPer100g: parseOptionalNumber(fiberPer100g) ?? 0,
       referencePriceMt: parseOptionalNumber(referencePriceMt) ?? null,
+      purchaseUnitLabel: purchaseUnitLabel.trim() || null,
+      unitsPerPackage: parseOptionalNumber(unitsPerPackage) ?? null,
       active,
       containsGluten,
     };
@@ -156,6 +170,8 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
             fatPer100g: fatId,
             fiberPer100g: fiberId,
             referencePriceMt: priceId,
+            purchaseUnitLabel: purchaseUnitLabelId,
+            unitsPerPackage: unitsPerPackageId,
           };
           const firstField = resolved.find((item) => item.simpleField && fieldToId[item.simpleField]);
           if (firstField?.simpleField) {
@@ -179,6 +195,8 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
   const fatId = `${idPrefix}-fat`;
   const fiberId = `${idPrefix}-fiber`;
   const priceId = `${idPrefix}-price`;
+  const purchaseUnitLabelId = `${idPrefix}-purchase-unit-label`;
+  const unitsPerPackageId = `${idPrefix}-units-per-package`;
 
   return (
     <BottomSheet open={open} onClose={handleClose}>
@@ -198,13 +216,13 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
 
         <div className={styles.row}>
           <FormField label="Categoria" htmlFor={categoryId} required error={errors.category}>
-            <Input
+            <Select
               id={categoryId}
+              options={CATEGORY_OPTIONS}
               value={category}
-              placeholder="ex.: Cereais e Farinhas"
               error={!!errors.category}
               aria-describedby={errors.category ? formFieldErrorId(categoryId) : undefined}
-              onChange={(event) => setCategory(event.target.value)}
+              onChange={(event) => setCategory(event.target.value as ShoppingCategory)}
             />
           </FormField>
 
@@ -245,6 +263,32 @@ export function IngredientSheet({ open, onClose, ingredient }: IngredientSheetPr
               value={referencePriceMt}
               error={!!errors.referencePriceMt}
               onChange={(event) => setReferencePriceMt(event.target.value)}
+            />
+          </FormField>
+        </div>
+
+        <div className={styles.row}>
+          <FormField label="Unidade de compra" htmlFor={purchaseUnitLabelId} hint="Opcional." error={errors.purchaseUnitLabel}>
+            <Input
+              id={purchaseUnitLabelId}
+              value={purchaseUnitLabel}
+              maxLength={60}
+              placeholder="ex.: pacote"
+              error={!!errors.purchaseUnitLabel}
+              onChange={(event) => setPurchaseUnitLabel(event.target.value)}
+            />
+          </FormField>
+
+          <FormField label="Unids. por embalagem" htmlFor={unitsPerPackageId} hint="Opcional." error={errors.unitsPerPackage}>
+            <Input
+              id={unitsPerPackageId}
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="any"
+              value={unitsPerPackage}
+              error={!!errors.unitsPerPackage}
+              onChange={(event) => setUnitsPerPackage(event.target.value)}
             />
           </FormField>
         </div>

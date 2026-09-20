@@ -7,6 +7,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { useAdminIngredients, useDeleteIngredient, type Ingredient } from "@/hooks/useAdminIngredients";
 import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
+import { CATEGORY_LABEL, normalizeShoppingCategory } from "@/components/ui/CategoryIcon";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Button } from "@/components/ui/Button";
@@ -75,7 +76,7 @@ export default function IngredientesPage() {
 
   const columns: DataTableColumn<Ingredient>[] = [
     { key: "name", header: "Nome", sortable: true },
-    { key: "category", header: "Categoria" },
+    { key: "category", header: "Categoria", render: (row) => CATEGORY_LABEL[normalizeShoppingCategory(row.category)] },
     { key: "baseUnit", header: "Unidade" },
     { key: "kcalPer100g", header: "Kcal/100g", align: "right", sortable: true },
     {

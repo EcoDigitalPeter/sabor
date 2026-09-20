@@ -10,6 +10,59 @@ export type ShoppingCategory =
   | "TEMPEROS_E_OLEOS"
   | "OUTROS";
 
+export const CATEGORY_LABEL: Record<ShoppingCategory, string> = {
+  CEREAIS_E_FARINHAS: "Cereais e farinhas",
+  PROTEINA: "Proteína",
+  VEGETAIS_E_FOLHAS: "Vegetais e folhas",
+  LEGUMINOSAS: "Leguminosas",
+  TEMPEROS_E_OLEOS: "Temperos e óleos",
+  OUTROS: "Outros",
+};
+
+export const CATEGORY_OPTIONS: { value: ShoppingCategory; label: string }[] = (
+  Object.keys(CATEGORY_LABEL) as ShoppingCategory[]
+).map((value) => ({ value, label: CATEGORY_LABEL[value] }));
+
+/**
+ * Mapa de variantes de texto livre (pt-PT, como o admin escrevia antes do
+ * dropdown fechado em IngredientSheet.tsx — V014 normalizou os dados já
+ * gravados, mas fica aqui como rede de segurança para qualquer valor futuro
+ * fora do enum, ex. vindo de uma integração externa) para os 6 buckets
+ * fechados do P-06 (docs/plano/02-ui-ux-plan.md §P-06). Chave normalizada:
+ * minúsculas, sem acentos, sem espaços/pontuação.
+ */
+const CATEGORY_ALIASES: Record<string, ShoppingCategory> = {
+  cereaisefarinhas: "CEREAIS_E_FARINHAS",
+  padaria: "CEREAIS_E_FARINHAS",
+  proteina: "PROTEINA",
+  lacteos: "PROTEINA",
+  vegetaisefolhas: "VEGETAIS_E_FOLHAS",
+  horticolas: "VEGETAIS_E_FOLHAS",
+  horticulas: "VEGETAIS_E_FOLHAS",
+  tuberculos: "VEGETAIS_E_FOLHAS",
+  leguminosas: "LEGUMINOSAS",
+  temperoseoleos: "TEMPEROS_E_OLEOS",
+  especiarias: "TEMPEROS_E_OLEOS",
+  gorduraseoleos: "TEMPEROS_E_OLEOS",
+  outros: "OUTROS",
+  fruta: "OUTROS",
+  bebidas: "OUTROS",
+};
+
+const KNOWN_CATEGORIES = new Set<string>(Object.keys(CATEGORY_LABEL));
+
+/** Normaliza qualquer categoria vinda do backend (código fechado ou texto livre legado) para um dos 6 buckets. */
+export function normalizeShoppingCategory(raw: string | null | undefined): ShoppingCategory {
+  if (!raw) return "OUTROS";
+  if (KNOWN_CATEGORIES.has(raw)) return raw as ShoppingCategory;
+  const key = raw
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  return CATEGORY_ALIASES[key] ?? "OUTROS";
+}
+
 export type CategoryIconProps = {
   category: ShoppingCategory;
   size?: number;

@@ -31,6 +31,8 @@ export function ShoppingItemRow({ item, onToggleChecked, onChangeHaveQuantity }:
   const unit = item.unit ?? "";
   const step = haveStep(unit);
   const checked = item.checked ?? false;
+  const packageInfo =
+    item.packagesToBuy != null && item.purchaseUnitLabel ? `aprox. ${item.packagesToBuy}x ${item.purchaseUnitLabel}` : null;
 
   function changeHave(delta: number) {
     onChangeHaveQuantity(Math.max(0, Math.round((haveQuantity + delta) * 100) / 100));
@@ -51,8 +53,11 @@ export function ShoppingItemRow({ item, onToggleChecked, onChangeHaveQuantity }:
             onToggleChecked(event.target.checked);
           }}
         />
-        <span className={styles.quantity}>
-          {covered ? "0" : remaining} {unit}
+        <span className={styles.quantityBlock}>
+          <span className={styles.quantity}>
+            {covered ? "0" : remaining} {unit}
+          </span>
+          {packageInfo ? <span className={styles.packageInfo}>{packageInfo}</span> : null}
         </span>
       </div>
 

@@ -7,19 +7,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { CategoryIcon, type ShoppingCategory } from "@/components/ui/CategoryIcon";
+import { CATEGORY_LABEL, CategoryIcon, type ShoppingCategory } from "@/components/ui/CategoryIcon";
 import type { ShoppingListItem } from "@/hooks/useShoppingList";
 import { ShoppingItemRow } from "./ShoppingItemRow";
 import styles from "./ShoppingGroup.module.css";
 
-export const CATEGORY_LABEL: Record<ShoppingCategory, string> = {
-  CEREAIS_E_FARINHAS: "Cereais e farinhas",
-  PROTEINA: "Proteína",
-  VEGETAIS_E_FOLHAS: "Vegetais e folhas",
-  LEGUMINOSAS: "Leguminosas",
-  TEMPEROS_E_OLEOS: "Temperos e óleos",
-  OUTROS: "Outros",
-};
+export { CATEGORY_LABEL };
 
 export type ShoppingGroupProps = {
   category: ShoppingCategory;

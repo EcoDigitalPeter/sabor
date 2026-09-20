@@ -30,15 +30,34 @@
   text-decoration: line-through;
 }
 
-.quantity {
+.quantityBlock {
   flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.quantity {
   font-family: var(--font-mono);
   font-size: 0.85rem;
   color: var(--clay);
   white-space: nowrap;
 }
 
+.packageInfo {
+  font-family: var(--font-body);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--leaf);
+  white-space: nowrap;
+}
+
 .itemCovered .quantity {
+  color: var(--clay-soft);
+}
+
+.itemCovered .packageInfo {
   color: var(--clay-soft);
 }
 
