@@ -10,10 +10,12 @@ import {
   useUpdateShoppingItem,
   type ShoppingListItem,
 } from "@/hooks/useShoppingList";
+import { useProfile } from "@/hooks/useProfile";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { ShoppingGroup } from "@/components/plan/ShoppingGroup";
 import { ShoppingSummary } from "@/components/plan/ShoppingSummary";
-import type { ShoppingCategory } from "@/components/ui/CategoryIcon";
+import { normalizeShoppingCategory, type ShoppingCategory } from "@/components/ui/CategoryIcon";
+import { Chip } from "@/components/ui/Chip";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -36,7 +38,7 @@ const CATEGORY_ORDER: ShoppingCategory[] = [
 function groupByCategory(items: ShoppingListItem[]): Partial<Record<ShoppingCategory, ShoppingListItem[]>> {
   const groups: Partial<Record<ShoppingCategory, ShoppingListItem[]>> = {};
   for (const item of items) {
-    const category: ShoppingCategory = item.category ?? "OUTROS";
+    const category: ShoppingCategory = normalizeShoppingCategory(item.category);
     const bucket = groups[category] ?? [];
     bucket.push(item);
     groups[category] = bucket;
@@ -47,6 +49,7 @@ function groupByCategory(items: ShoppingListItem[]): Partial<Record<ShoppingCate
 export default function ComprasPage() {
   const isOnline = useOnlineStatus();
   const { data, isLoading, isError, error, refetch } = useShoppingList();
+  const profileQuery = useProfile();
   const updateMutation = useUpdateShoppingItem();
   const { pendingCount, isSyncing } = useShoppingSync();
   // FE-W04/F1-CLI-06B: bottom-sheet "+ Adicionar item" — visível tanto com a lista vazia como
@@ -113,6 +116,8 @@ export default function ComprasPage() {
 
   const totalItems = data.totalItems ?? data.items?.length ?? 0;
   const checkedItems = data.checkedItems ?? 0;
+  const householdSize = profileQuery.data?.householdSize ?? 1;
+  const householdLabel = `Para ${householdSize} ${householdSize === 1 ? "pessoa" : "pessoas"}`;
   const groups = groupByCategory(data.items ?? []);
   const hasAnyItem = (data.items?.length ?? 0) > 0;
   // FE-Y07 · "antes" = custo cheio de cada item (sem descontar "tenho em casa"); "depois" == o
@@ -127,7 +132,10 @@ export default function ComprasPage() {
           <OfflineBanner message="Estás offline — a mostrar a última lista guardada." />
         </div>
       ) : null}
-      <h1 className={styles.title}>Lista de compras</h1>
+      <div className={styles.titleRow}>
+        <h1 className={styles.title}>Lista de compras</h1>
+        <Chip variant="cream">{householdLabel}</Chip>
+      </div>
       <p className={styles.subtitle}>
         Rancho do mês inteiro. Ao encomendar, escolhe só o que precisas agora.
       </p>

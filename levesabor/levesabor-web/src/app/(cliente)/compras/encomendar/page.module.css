@@ -56,6 +56,14 @@
 
 /* ---------- Passo 2: rever itens ---------- */
 
+.reviewHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .itemList {
   display: flex;
   flex-direction: column;

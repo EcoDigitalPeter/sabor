@@ -8,7 +8,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Info, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { mealPlanEntryQueryKey, useMealPlanEntry, type MealPlanEntry } from "@/hooks/useMealPlanEntry";
+import { useProfile } from "@/hooks/useProfile";
 import { Button } from "@/components/ui/Button";
+import { Chip } from "@/components/ui/Chip";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -40,6 +42,7 @@ export default function RefeicaoPage({ params }: { params: { entryId: string } }
   const queryClient = useQueryClient();
   const queryKey = mealPlanEntryQueryKey(entryId);
   const { data: entry, isLoading, isError, error, refetch } = useMealPlanEntry(entryId);
+  const profileQuery = useProfile();
 
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [swapError, setSwapError] = useState<string | null>(null);
@@ -184,6 +187,8 @@ export default function RefeicaoPage({ params }: { params: { entryId: string } }
   const recipe = entry.recipe;
   const photoSrc = resolveRecipePhoto(recipe?.imageUrl, recipe?.name);
   const costLabel = recipe?.estimatedCostMt != null ? `${recipe.estimatedCostMt} MT` : "—";
+  const householdSize = profileQuery.data?.householdSize ?? 1;
+  const householdLabel = `Para ${householdSize} ${householdSize === 1 ? "pessoa" : "pessoas"}`;
 
   return (
     <main className={styles.main}>
@@ -246,7 +251,7 @@ export default function RefeicaoPage({ params }: { params: { entryId: string } }
           >
             <ThumbsDown size={20} aria-hidden="true" />
           </button>
-          <p className={styles.swapMicrocopy}>A Ottimizo pode sugerir outra opção.</p>
+          <p className={styles.swapMicrocopy}>A Ottimizzo pode sugerir outra opção.</p>
         </div>
 
         <Button
@@ -273,7 +278,10 @@ export default function RefeicaoPage({ params }: { params: { entryId: string } }
       </div>
 
       <section className={styles.section}>
-        <h2 className={styles.sectionTitle}>Ingredientes</h2>
+        <div className={styles.sectionHeadingRow}>
+          <h2 className={styles.sectionTitle}>Ingredientes</h2>
+          <Chip variant="cream">{householdLabel}</Chip>
+        </div>
         <ul className={styles.ingredientList}>
           {(recipe?.ingredients ?? []).map((line, index) => (
             <li key={index} className={styles.ingredientItem}>

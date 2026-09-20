@@ -156,6 +156,14 @@
   margin-bottom: 12px;
 }
 
+.sectionHeadingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .sectionTitle {
   margin: 0;
   font-family: var(--font-display);

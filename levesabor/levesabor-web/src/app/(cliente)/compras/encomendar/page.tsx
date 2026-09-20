@@ -10,14 +10,16 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { api, ApiError, queryClient } from "@/lib/api";
 import type { components } from "@/types/api";
+import { useProfile, type Profile } from "@/hooks/useProfile";
 import { useShoppingList } from "@/hooks/useShoppingList";
 import { useActiveStores, useCreateOrder, type Order, type OrderRequest } from "@/hooks/useOrders";
 import { Wizard, type WizardStep } from "@/components/ui/Wizard";
 import { StoreOptionCard } from "@/components/plan/StoreOptionCard";
 import { StoresMiniMap } from "@/components/plan/StoresMiniMap";
+import { Chip } from "@/components/ui/Chip";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { FormField } from "@/components/ui/FormField";
 import { Input } from "@/components/ui/Input";
@@ -29,7 +31,6 @@ import { useToast } from "@/components/ui/Toast";
 import styles from "./page.module.css";
 
 type ShoppingListItem = components["schemas"]["ShoppingListItem"];
-type Profile = components["schemas"]["Profile"];
 
 const MAX_NOTE_LENGTH = 140;
 // Mesmos limites da secção "Zona para compras" em perfil/page.tsx — mantém consistência
@@ -50,15 +51,12 @@ export default function EncomendarPage() {
   const shoppingListQuery = useShoppingList();
   const createOrder = useCreateOrder();
 
-  // Mesmo padrão de perfil/page.tsx (useQuery inline, sem hook partilhado) — só para saber se
-  // a "Zona para compras" já está definida antes de mostrar a lista de lojas.
-  const profileQuery = useQuery<Profile, Error>({
-    queryKey: ["profile"],
-    queryFn: () => api<Profile>("/me/profile"),
-    retry: false,
-  });
+  // Perfil partilhado: zona para compras e contexto do agregado familiar.
+  const profileQuery = useProfile();
   const profile = profileQuery.data;
   const hasShoppingZone = !!(profile?.shoppingProvince || profile?.shoppingCity || profile?.shoppingNeighborhood);
+  const householdSize = profile?.householdSize ?? 1;
+  const householdLabel = `Para ${householdSize} ${householdSize === 1 ? "pessoa" : "pessoas"}`;
 
   const [zoneProvince, setZoneProvince] = useState("");
   const [zoneCity, setZoneCity] = useState("");
@@ -238,7 +236,7 @@ export default function EncomendarPage() {
     );
   }
 
-  const stores = storesQuery.data?.items ?? [];
+  const stores = storesQuery.data ?? [];
   // FE-Y08: pesquisa só pelo nome (é o que o utilizador reconhece à primeira vista); o mapa abaixo
   // mostra sempre TODAS as lojas activas, mesmo com pesquisa aplicada, para não perder o contexto
   // espacial das restantes ao procurar uma em concreto.
@@ -344,7 +342,10 @@ export default function EncomendarPage() {
       id: "rever",
       content: (
         <div className={styles.step}>
-          <h1 className={styles.question}>Rever encomenda</h1>
+          <div className={styles.reviewHeader}>
+            <h1 className={styles.question}>Rever encomenda</h1>
+            <Chip variant="cream">{householdLabel}</Chip>
+          </div>
           <p className={styles.hint}>Desmarca o que não precisas agora e ajusta as quantidades.</p>
 
           {items.length === 0 ? (

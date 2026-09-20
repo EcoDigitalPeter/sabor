@@ -28,8 +28,17 @@
   margin-bottom: 16px;
 }
 
+.titleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
 .title {
-  margin: 0 0 6px;
+  margin: 0;
   font-family: var(--font-display);
   font-weight: 800;
   font-size: clamp(1.4rem, 1.15rem + 1vw, 1.75rem);
