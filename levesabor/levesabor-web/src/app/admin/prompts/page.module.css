@@ -136,7 +136,7 @@
 
 .comparison {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
   gap: 12px;
 }
 
@@ -154,8 +154,7 @@
 }
 
 @media (max-width: 760px) {
-  .promptList,
-  .comparison {
+  .promptList {
     grid-template-columns: 1fr;
   }
 }
