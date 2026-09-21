@@ -89,7 +89,9 @@ class AdminPromptControllerTest {
     @Test
     void draft_callsChatClientAndDoesNotPersist() {
         AiPrompt current = prompt(PromptKey.ADHOC_SYSTEM, "Actual %s");
+        AiPrompt rules = prompt(PromptKey.MEAL_COMPOSITION_RULES, "Regras de composicao.");
         when(prompts.findById("ADHOC_SYSTEM")).thenReturn(Optional.of(current));
+        when(prompts.findById("MEAL_COMPOSITION_RULES")).thenReturn(Optional.of(rules));
         when(chatClient.prompt()).thenReturn(requestSpec);
         when(requestSpec.system(anyString())).thenReturn(requestSpec);
         when(requestSpec.user(anyString())).thenReturn(requestSpec);
