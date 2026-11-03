@@ -30,6 +30,7 @@ import {
   createLojaProduct,
   createOrder,
   createRecipe,
+  estimateRecipeMacros,
   createStore,
   createUser,
   deleteIngredient,
@@ -392,6 +393,10 @@ export const handlers = [
   http.post("*/api/v1/admin/recipes", async ({ request }) => {
     const body = (await request.json()) as RecipeRequest;
     return respond(createRecipe(body));
+  }),
+  http.post("*/api/v1/admin/recipes/estimate-macros", async ({ request }) => {
+    const body = (await request.json()) as { ingredients?: { ingredientId: number; quantity: number; unit: string }[] };
+    return respond(estimateRecipeMacros(body.ingredients ?? []));
   }),
   http.get("*/api/v1/admin/recipes/:id", ({ params }) => respond(getRecipe(Number(params.id)))),
   http.put("*/api/v1/admin/recipes/:id", async ({ params, request }) => {

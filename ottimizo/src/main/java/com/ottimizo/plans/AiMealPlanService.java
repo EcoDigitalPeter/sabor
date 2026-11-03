@@ -68,34 +68,47 @@ import org.springframework.transaction.annotation.Transactional;
  * {@link IngredientCatalogService}; as receitas novas sao gravadas como
  * {@code AI_GENERATED} e so depois, junto com as reaproveitadas, distribuidas
  * pelo plano. Se a composicao falhar, cai-se para o comportamento de
- * seguranca: receitas {@code PUBLISHED} ja filtradas por
- * {@link RecipeCatalogService#eligibleFor}.
+ * seguranca: receitas {@code PUBLISHED} elegiveis via
+ * {@link RecipeCatalogService#eligibleForAiComposition} (NAO filtradas por
+ * doenca/alergia/exclusao -- essa decisao passou a ser delegada ao prompt,
+ * ver {@link MealSafetyCheckerService}).
  *
- * <p><b>Tres niveis de fallback — o plano so falha se o catalogo do admin
- * estiver vazio ({@link ErrorCode#LSA018_INSUFFICIENT_CATALOG}):</b>
+ * <p><b>Tres niveis de composicao, envolvidos por {@link #generateCandidate}
+ * ({@link ErrorCode#LSA018_INSUFFICIENT_CATALOG} so' se o catalogo do admin
+ * estiver vazio antes de sequer tentar):</b>
  * <ol>
  *   <li>{@link #requestWeeklyPoolFromAi} tenta compor o pool semanal novo
  *       (ate {@link #MAX_ATTEMPTS} tentativas). Falhar aqui NAO lanca
  *       excepcao — devolve pool vazio.</li>
- *   <li>Pool vazio faz {@link #requestAssignmentFromAiOrFallback} tentar a
- *       via antiga: IA escolhe {@code recipeId} do catalogo {@code PUBLISHED}
- *       (tambem ate {@link #MAX_ATTEMPTS} tentativas, {@link #requestAssignmentFromAi}).
- *       Historicamente esgotar as tentativas aqui lancava
- *       {@link ErrorCode#LSA013_AI_UNAVAILABLE} e falhava a geracao inteira
- *       ("nao ha geracao parcial") — isso mudou com a composicao de receitas
- *       novas: {@link #requestAssignmentFromAiOrFallback} apanha esse erro e
- *       segue para o nivel seguinte em vez de propagar.</li>
+ *   <li>Pool vazio faz {@link #generateCandidate} tentar a via antiga: IA
+ *       escolhe {@code recipeId} do catalogo elegivel (tambem ate
+ *       {@link #MAX_ATTEMPTS} tentativas, {@link #requestAssignmentFromAi}).
+ *       Esgotar as tentativas lanca {@link ErrorCode#LSA013_AI_UNAVAILABLE},
+ *       apanhado por {@link #generateCandidate} para seguir para o nivel
+ *       seguinte em vez de propagar.</li>
  *   <li>Esgotados os dois niveis de IA, distribuicao puramente
  *       deterministica sobre o catalogo elegivel (rotacao por {@code mealTag},
  *       {@link #normalizeAssignment} chamado com um plano vazio) — mesmo
  *       mecanismo que ja preenche slots individuais alucinados, aqui aplicado
- *       ao plano inteiro.</li>
+ *       ao plano inteiro. So' aqui {@code aiDriven=false}.</li>
  * </ol>
  * Nota a parte: se a resposta da via antiga (nivel 2) e estruturalmente
  * valida mas contem um {@code recipeId} individual invalido/alucinado para um
  * dia+refeicao, NAO se repete a chamada inteira — esse slot e apenas
  * preenchido por {@link #normalizeAssignment} com uma receita elegivel real
  * (mesma logica de rotacao do nivel 3, so que so' para esse slot).
+ *
+ * <p><b>Checker de seguranca ({@link MealSafetyCheckerService}):</b> desde
+ * que {@link RecipeCatalogService#eligibleForAiComposition}/
+ * {@link IngredientCatalogService#eligibleFor} deixaram de filtrar por
+ * doenca/alergia/exclusao (essa decisao passou a ser delegada ao prompt),
+ * {@link #generateCheckedCandidate} valida cada candidato com uma 2a IA antes
+ * de {@link #persistPlan}/{@link #appendWeek}. Se o checker rejeitar e o
+ * candidato ainda for corrigivel (veio de um caminho com IA), gera-se UMA 2a
+ * vez, informada dos problemas apontados ({@link #correctionBlock}). Se
+ * mesmo assim invalido (ou se ja nao havia IA nenhuma a corrigir), a geracao
+ * falha com {@link ErrorCode#LSA032_MEAL_PLAN_UNSAFE} em vez de persistir um
+ * plano nao validado.
  *
  * <p><b>Decisao de scope (sem formula de meta calorica no plano funcional):</b>
  * {@code targetKcal} de cada dia usa o proprio total do dia gerado como
@@ -109,6 +122,18 @@ public class AiMealPlanService {
     private static final Logger log = LoggerFactory.getLogger(AiMealPlanService.class);
 
     private static final int MAX_ATTEMPTS = 2;
+    /**
+     * Numero maximo de candidatos gerados por semana/lote ate' o
+     * {@link MealSafetyCheckerService} aceitar um -- a 2a tentativa (se
+     * chegar la') e' informada dos problemas apontados pelo checker na 1a
+     * (ver {@link #correctionBlock}). Se mesmo assim nenhum candidato passar,
+     * a geracao falha ({@link ErrorCode#LSA032_MEAL_PLAN_UNSAFE}) em vez de
+     * persistir um plano nao validado -- com o filtro duro de doenca/alergia
+     * removido de {@link RecipeCatalogService#eligibleForAiComposition}/
+     * {@link IngredientCatalogService#eligibleFor}, o checker passa a ser a
+     * unica rede de seguranca deste fluxo.
+     */
+    private static final int CHECKER_LOOP_MAX_ATTEMPTS = 2;
     /**
      * Igual a WEEK_SIZE (7) -- com um valor menor, o cursor round-robin de
      * normalizeAssignment repete a mesma receita a cada N dias dentro da
@@ -230,6 +255,7 @@ public class AiMealPlanService {
     private final RecipeImageService recipeImageService;
     private final AuditService audit;
     private final AiPromptService aiPromptService;
+    private final MealSafetyCheckerService mealSafetyCheckerService;
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper;
     /**
@@ -259,6 +285,7 @@ public class AiMealPlanService {
         RecipeImageService recipeImageService,
         AuditService audit,
         AiPromptService aiPromptService,
+        MealSafetyCheckerService mealSafetyCheckerService,
         ChatClient.Builder chatClientBuilder,
         ObjectMapper objectMapper,
         @Lazy AiMealPlanService self
@@ -276,6 +303,7 @@ public class AiMealPlanService {
         this.recipeImageService = recipeImageService;
         this.audit = audit;
         this.aiPromptService = aiPromptService;
+        this.mealSafetyCheckerService = mealSafetyCheckerService;
         this.chatClient = chatClientBuilder.build();
         this.objectMapper = objectMapper;
         this.self = self;
@@ -351,7 +379,7 @@ public class AiMealPlanService {
             ClientProfile profile = clientProfiles.findByUserId(userId).orElse(null);
             Set<Long> liked = mealFeedbackService.likedRecipeIds(userId);
             Set<Long> disliked = mealFeedbackService.dislikedRecipeIds(userId);
-            List<Recipe> eligible = recipeCatalogService.eligibleFor(profile, liked, disliked);
+            List<Recipe> eligible = recipeCatalogService.eligibleForAiComposition(profile, liked, disliked);
             List<Ingredient> eligibleIngredients = ingredientCatalogService.eligibleFor(profile);
 
             if (eligible.isEmpty()) {
@@ -363,16 +391,12 @@ public class AiMealPlanService {
             int monthLength = YearMonth.now().lengthOfMonth();
             int days = Math.min(WEEK_SIZE, monthLength);
 
-            List<Recipe> pool = requestWeeklyPoolFromAi(userId, profile, eligible, eligibleIngredients, slots, days);
-            List<Recipe> recipesForPlan = pool.isEmpty() ? eligible : pool;
-            Map<Integer, Map<MealSlot, Long>> assignment = pool.isEmpty()
-                ? requestAssignmentFromAiOrFallback(profile, eligible, days, slots)
-                : normalizeAssignment(emptyAiPlan(), recipesForPlan.stream().map(Recipe::id).collect(Collectors.toSet()), recipesForPlan, days, slots);
+            GeneratedPlanCandidate candidate = generateCheckedCandidate(userId, profile, eligible, eligibleIngredients, slots, days);
 
-            Map<Long, Recipe> eligibleById = recipesForPlan.stream()
+            Map<Long, Recipe> eligibleById = candidate.recipesForPlan().stream()
                 .collect(Collectors.toMap(Recipe::id, r -> r, (a, b) -> a, LinkedHashMap::new));
 
-            Long planId = self.persistPlan(userId, buildProfileSnapshot(profile), monthStart, days, slots, assignment, eligibleById);
+            Long planId = self.persistPlan(userId, buildProfileSnapshot(profile), monthStart, days, slots, candidate.assignment(), eligibleById);
 
             self.markReady(generationId, planId, userId);
         } catch (Exception ex) {
@@ -510,22 +534,18 @@ public class AiMealPlanService {
             ClientProfile profile = clientProfiles.findByUserId(userId).orElse(null);
             Set<Long> liked = mealFeedbackService.likedRecipeIds(userId);
             Set<Long> disliked = mealFeedbackService.dislikedRecipeIds(userId);
-            List<Recipe> eligible = recipeCatalogService.eligibleFor(profile, liked, disliked);
+            List<Recipe> eligible = recipeCatalogService.eligibleForAiComposition(profile, liked, disliked);
             List<Ingredient> eligibleIngredients = ingredientCatalogService.eligibleFor(profile);
             if (eligible.isEmpty()) {
                 throw new ServiceException(ErrorCode.LSA018_INSUFFICIENT_CATALOG);
             }
 
             List<MealSlot> slots = slotsFor(profile);
-            List<Recipe> pool = requestWeeklyPoolFromAi(userId, profile, eligible, eligibleIngredients, slots, batchSize);
-            List<Recipe> recipesForPlan = pool.isEmpty() ? eligible : pool;
-            Map<Integer, Map<MealSlot, Long>> assignment = pool.isEmpty()
-                ? requestAssignmentFromAiOrFallback(profile, eligible, batchSize, slots)
-                : normalizeAssignment(emptyAiPlan(), recipesForPlan.stream().map(Recipe::id).collect(Collectors.toSet()), recipesForPlan, batchSize, slots);
-            Map<Long, Recipe> eligibleById = recipesForPlan.stream()
+            GeneratedPlanCandidate candidate = generateCheckedCandidate(userId, profile, eligible, eligibleIngredients, slots, batchSize);
+            Map<Long, Recipe> eligibleById = candidate.recipesForPlan().stream()
                 .collect(Collectors.toMap(Recipe::id, r -> r, (a, b) -> a, LinkedHashMap::new));
 
-            self.appendWeek(plan.id(), plan.daysGenerated(), batchSize, slots, assignment, eligibleById);
+            self.appendWeek(plan.id(), plan.daysGenerated(), batchSize, slots, candidate.assignment(), eligibleById);
             self.markReady(generationId, plan.id(), userId);
         } catch (Exception ex) {
             log.warn("Continuacao do plano do utilizador {} falhou: {}", userId, ex.toString(), ex);
@@ -673,6 +693,123 @@ public class AiMealPlanService {
     // ---- IA -------------------------------------------------------------
 
     /**
+     * Um candidato de plano ja' composto (receitas + atribuicao dia/refeicao),
+     * ainda por validar pelo {@link MealSafetyCheckerService}.
+     * {@code aiDriven=false} so' quando {@code assignment} veio inteiramente
+     * do nivel 3 (rotacao deterministica, sem IA nenhuma) -- nesse caso nao
+     * ha nada para a IA corrigir, por isso {@link #generateCheckedCandidate}
+     * nao insiste numa 2a tentativa.
+     */
+    private record GeneratedPlanCandidate(
+        List<Recipe> recipesForPlan,
+        Map<Integer, Map<MealSlot, Long>> assignment,
+        boolean aiDriven
+    ) {
+    }
+
+    /**
+     * Gera um candidato e insiste, no maximo {@link #CHECKER_LOOP_MAX_ATTEMPTS}
+     * vezes, ate' o {@link MealSafetyCheckerService} o validar -- a 2a
+     * tentativa (se chegar la') recebe os problemas apontados pela 1a via
+     * {@link #correctionBlock}. Esgotadas as tentativas sem um candidato
+     * valido, a geracao falha ({@link ErrorCode#LSA032_MEAL_PLAN_UNSAFE}) em
+     * vez de persistir um plano nao validado.
+     */
+    private GeneratedPlanCandidate generateCheckedCandidate(
+        Long userId, ClientProfile profile, List<Recipe> eligible, List<Ingredient> eligibleIngredients,
+        List<MealSlot> slots, int days
+    ) {
+        String correctionNote = "";
+        for (int attempt = 1; attempt <= CHECKER_LOOP_MAX_ATTEMPTS; attempt++) {
+            GeneratedPlanCandidate candidate = generateCandidate(userId, profile, eligible, eligibleIngredients, slots, days, correctionNote);
+            MealSafetyCheckerService.CheckResult result =
+                mealSafetyCheckerService.check(profile, toCheckEntries(candidate, days, slots));
+            if (result.valid()) {
+                if (attempt > 1) {
+                    log.info("Geracao de plano: checker de seguranca aceitou o candidato corrigido na tentativa {}/{}",
+                        attempt, CHECKER_LOOP_MAX_ATTEMPTS);
+                }
+                return candidate;
+            }
+            log.warn("Geracao de plano: checker de seguranca rejeitou o candidato na tentativa {}/{} ({} problema(s)): {}",
+                attempt, CHECKER_LOOP_MAX_ATTEMPTS, result.issues().size(), result.issues());
+            if (!candidate.aiDriven()) {
+                break;
+            }
+            correctionNote = correctionBlock(result);
+        }
+        throw new ServiceException(ErrorCode.LSA032_MEAL_PLAN_UNSAFE);
+    }
+
+    /**
+     * Compoe um candidato: tenta primeiro o pool semanal
+     * ({@link #requestWeeklyPoolFromAi}); se vazio, tenta a via antiga
+     * ({@link #requestAssignmentFromAi}); se essa tambem falhar
+     * ({@link ErrorCode#LSA013_AI_UNAVAILABLE}), cai na distribuicao
+     * puramente deterministica ({@link #normalizeAssignment} com plano
+     * vazio) -- o unico caso em que {@code aiDriven=false}.
+     */
+    private GeneratedPlanCandidate generateCandidate(
+        Long userId, ClientProfile profile, List<Recipe> eligible, List<Ingredient> eligibleIngredients,
+        List<MealSlot> slots, int days, String correctionNote
+    ) {
+        List<Recipe> pool = requestWeeklyPoolFromAi(userId, profile, eligible, eligibleIngredients, slots, days, correctionNote);
+        if (!pool.isEmpty()) {
+            Set<Long> recipeIds = pool.stream().map(Recipe::id).collect(Collectors.toCollection(LinkedHashSet::new));
+            Map<Integer, Map<MealSlot, Long>> assignment = normalizeAssignment(emptyAiPlan(), recipeIds, pool, days, slots);
+            return new GeneratedPlanCandidate(pool, assignment, true);
+        }
+
+        try {
+            Map<Integer, Map<MealSlot, Long>> assignment = requestAssignmentFromAi(profile, eligible, days, slots, correctionNote);
+            return new GeneratedPlanCandidate(eligible, assignment, true);
+        } catch (ServiceException ex) {
+            if (ex.code() != ErrorCode.LSA013_AI_UNAVAILABLE) {
+                throw ex;
+            }
+            log.warn("Geracao de plano: IA tambem falhou na escolha por catalogo, a distribuir fallback deterministico");
+            Set<Long> eligibleIds = eligible.stream().map(Recipe::id).collect(Collectors.toCollection(LinkedHashSet::new));
+            Map<Integer, Map<MealSlot, Long>> assignment = normalizeAssignment(emptyAiPlan(), eligibleIds, eligible, days, slots);
+            return new GeneratedPlanCandidate(eligible, assignment, false);
+        }
+    }
+
+    private List<MealSafetyCheckerService.MealEntryForCheck> toCheckEntries(
+        GeneratedPlanCandidate candidate, int days, List<MealSlot> slots
+    ) {
+        Map<Long, Recipe> byId = candidate.recipesForPlan().stream()
+            .collect(Collectors.toMap(Recipe::id, r -> r, (a, b) -> a, LinkedHashMap::new));
+        List<MealSafetyCheckerService.MealEntryForCheck> entries = new ArrayList<>();
+        for (int day = 1; day <= days; day++) {
+            Map<MealSlot, Long> daySlots = candidate.assignment().getOrDefault(day, Map.of());
+            for (MealSlot slot : slots) {
+                Long recipeId = daySlots.get(slot);
+                Recipe recipe = recipeId == null ? null : byId.get(recipeId);
+                if (recipe != null) {
+                    entries.add(new MealSafetyCheckerService.MealEntryForCheck(day, slot, recipe));
+                }
+            }
+        }
+        return entries;
+    }
+
+    private String correctionBlock(MealSafetyCheckerService.CheckResult result) {
+        StringBuilder builder = new StringBuilder(
+            "Correcoes obrigatorias da validacao anterior (um verificador de seguranca rejeitou o plano "
+                + "anterior por estes motivos -- corrige-os agora, mesmo que isso signifique escolher "
+                + "receitas diferentes):\n");
+        for (MealSafetyCheckerService.CheckIssue issue : result.issues()) {
+            builder
+                .append("- recipeId=").append(issue.recipeId())
+                .append(issue.day() == null ? "" : "; dia=" + issue.day())
+                .append(issue.mealSlot() == null ? "" : "; refeicao=" + issue.mealSlot())
+                .append("; problema=").append(issue.reason())
+                .append('\n');
+        }
+        return builder.toString();
+    }
+
+    /**
      * Minimo de receitas distintas pedidas por mealTag no pool semanal --
      * limitado a MAX_RECIPES_PER_MEAL_TAG para nao disparar o custo da
      * chamada a IA mesmo numa semana completa de 7 dias.
@@ -687,7 +824,8 @@ public class AiMealPlanService {
         List<Recipe> styleReferences,
         List<Ingredient> eligibleIngredients,
         List<MealSlot> slots,
-        int days
+        int days,
+        String correctionNote
     ) {
         Set<Long> eligibleIngredientIds = eligibleIngredients.stream()
             .map(Ingredient::id)
@@ -708,7 +846,7 @@ public class AiMealPlanService {
             try {
                 String answer = chatClient.prompt()
                     .system(weeklyPoolSystemPrompt(minPerTag, slots.size()))
-                    .user(weeklyPoolUserPrompt(profile, styleReferences, eligibleIngredients, slots))
+                    .user(weeklyPoolUserPrompt(profile, styleReferences, eligibleIngredients, slots, correctionNote))
                     .options(weeklyPoolResponseOptions())
                     .call()
                     .content();
@@ -817,23 +955,8 @@ public class AiMealPlanService {
             .sum();
     }
 
-    private Map<Integer, Map<MealSlot, Long>> requestAssignmentFromAiOrFallback(
-        ClientProfile profile, List<Recipe> eligible, int days, List<MealSlot> slots
-    ) {
-        try {
-            return requestAssignmentFromAi(profile, eligible, days, slots);
-        } catch (ServiceException ex) {
-            if (ex.code() != ErrorCode.LSA013_AI_UNAVAILABLE) {
-                throw ex;
-            }
-            log.warn("Geracao de plano: IA tambem falhou na escolha por catalogo, a distribuir fallback deterministico");
-            Set<Long> eligibleIds = eligible.stream().map(Recipe::id).collect(Collectors.toCollection(LinkedHashSet::new));
-            return normalizeAssignment(emptyAiPlan(), eligibleIds, eligible, days, slots);
-        }
-    }
-
     private Map<Integer, Map<MealSlot, Long>> requestAssignmentFromAi(
-        ClientProfile profile, List<Recipe> eligible, int days, List<MealSlot> slots
+        ClientProfile profile, List<Recipe> eligible, int days, List<MealSlot> slots, String correctionNote
     ) {
         Set<Long> eligibleIds = eligible.stream().map(Recipe::id).collect(Collectors.toCollection(LinkedHashSet::new));
 
@@ -842,7 +965,7 @@ public class AiMealPlanService {
             try {
                 String answer = chatClient.prompt()
                     .system(systemPrompt())
-                    .user(userPrompt(profile, eligible, days, slots))
+                    .user(userPrompt(profile, eligible, days, slots, correctionNote))
                     .options(mealPlanResponseOptions())
                     .call()
                     .content();
@@ -1095,18 +1218,21 @@ public class AiMealPlanService {
             );
     }
 
-    private String userPrompt(ClientProfile profile, List<Recipe> eligible, int days, List<MealSlot> slots) {
+    private String userPrompt(ClientProfile profile, List<Recipe> eligible, int days, List<MealSlot> slots, String correctionNote) {
         return """
             Perfil do cliente: objectivo=%s, refeicoes por dia=%d.
+            %s
             Gera um plano para %d dias, com as refeicoes: %s.
-
+            %s
             Receitas elegiveis:
             %s
             """.formatted(
                 profile == null || profile.goal() == null ? "nao definido" : profile.goal(),
                 slots.size(),
+                safetyProfileBlock(profile),
                 days,
                 slots.stream().map(Enum::name).collect(Collectors.joining(", ")),
+                correctionNote,
                 recipePrompt(eligible)
             );
     }
@@ -1115,12 +1241,14 @@ public class AiMealPlanService {
         ClientProfile profile,
         List<Recipe> styleReferences,
         List<Ingredient> eligibleIngredients,
-        List<MealSlot> slots
+        List<MealSlot> slots,
+        String correctionNote
     ) {
         return """
             Perfil do cliente: objectivo=%s, refeicoes por dia=%d.
+            %s
             Slots que o pool deve cobrir: %s.
-
+            %s
             Ingredientes elegiveis para compor receitas novas (usa apenas estes ids):
             %s
 
@@ -1129,10 +1257,41 @@ public class AiMealPlanService {
             """.formatted(
                 profile == null || profile.goal() == null ? "nao definido" : profile.goal(),
                 slots.size(),
+                safetyProfileBlock(profile),
                 slots.stream().map(Enum::name).collect(Collectors.joining(", ")),
+                correctionNote,
                 ingredientPrompt(eligibleIngredients),
                 recipePrompt(styleReferences)
             );
+    }
+
+    /**
+     * Bloco de seguranca do perfil injectado em todos os prompts de
+     * composicao/atribuicao -- a decisao de filtrar por doenca/alergia/
+     * exclusao deixou de ser feita em Java ({@link RecipeCatalogService#eligibleForAiComposition},
+     * {@link IngredientCatalogService#eligibleFor}) e passa a ser delegada
+     * inteiramente a IA, validada depois por {@code MealSafetyCheckerService}.
+     */
+    private String safetyProfileBlock(ClientProfile profile) {
+        return """
+            Restricoes de seguranca do cliente (prioridade maxima, acima de qualquer outra escolha):
+            - Condicoes de saude: %s
+            - Alergias: %s
+            - Alimentos excluidos: %s
+            - Preferencias alimentares: %s
+            Nunca escolhas nem cries uma receita que contenha, entre os seus ingredientes, qualquer
+            alergia/exclusao listada acima, nem que viole a condicao de saude indicada (ex.: celiaco
+            -- so' receitas/ingredientes sem gluten, ve o healthTags/contemGluten recebido).
+            """.formatted(
+                listOrNone(profile == null ? null : profile.healthConditions()),
+                listOrNone(profile == null ? null : profile.allergies()),
+                listOrNone(profile == null ? null : profile.foodExclusions()),
+                listOrNone(profile == null ? null : profile.dietaryPreferences())
+            );
+    }
+
+    private String listOrNone(List<String> values) {
+        return values == null || values.isEmpty() ? "nenhuma" : String.join(", ", values);
     }
 
     private String ingredientPrompt(List<Ingredient> eligibleIngredients) {
@@ -1148,6 +1307,7 @@ public class AiMealPlanService {
                 .append("; carbs100g=").append(ingredient.carbsPer100g())
                 .append("; gordura100g=").append(ingredient.fatPer100g())
                 .append("; fibra100g=").append(ingredient.fiberPer100g())
+                .append("; contemGluten=").append(ingredient.containsGluten())
                 .append('\n');
         }
         return builder.toString();
@@ -1161,9 +1321,17 @@ public class AiMealPlanService {
                 .append("; nome=").append(recipe.name())
                 .append("; kcal=").append(recipe.kcal())
                 .append("; tag=").append(recipe.mealTag())
+                .append("; healthTags=").append(recipe.healthTags())
+                .append("; ingredientes=[").append(recipeIngredientNames(recipe)).append("]")
                 .append('\n');
         }
         return builder.toString();
+    }
+
+    private String recipeIngredientNames(Recipe recipe) {
+        return recipe.ingredients().stream()
+            .map(line -> line.ingredient().name())
+            .collect(Collectors.joining(", "));
     }
 
     // ---- apoio ------------------------------------------------------------

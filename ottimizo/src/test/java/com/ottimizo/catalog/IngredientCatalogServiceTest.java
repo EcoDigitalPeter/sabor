@@ -27,8 +27,15 @@ class IngredientCatalogServiceTest {
         service = new IngredientCatalogService(ingredients);
     }
 
+    /**
+     * A doenca celiaca/alergia/exclusao deixaram de ser filtradas aqui --
+     * essa decisao passou a ser delegada ao prompt da IA (ver
+     * {@code AiMealPlanService}/{@code AdHocRecipeService}), validada depois
+     * por {@code MealSafetyCheckerService}. So' {@code active=true} continua
+     * a ser filtro duro nesta classe.
+     */
     @Test
-    void eligibleFor_filtraActivosAlergiasExclusoesEGlutenParaCeliaco() {
+    void eligibleFor_filtraApenasActivos_naoFiltraDoencaAlergiaOuExclusao() {
         Ingredient arroz = ingredient(1L, "Arroz", true, false);
         Ingredient amendoim = ingredient(2L, "Amendoim", true, false);
         Ingredient farinhaTrigo = ingredient(3L, "Farinha de trigo", true, true);
@@ -43,8 +50,8 @@ class IngredientCatalogServiceTest {
 
         List<Ingredient> result = service.eligibleFor(profile);
 
-        assertThat(result).containsExactly(arroz);
-        assertThat(result).doesNotContain(amendoim, farinhaTrigo, refrigerante, inactivo);
+        assertThat(result).containsExactly(arroz, amendoim, farinhaTrigo, refrigerante);
+        assertThat(result).doesNotContain(inactivo);
     }
 
     private Ingredient ingredient(long id, String name, boolean active, boolean containsGluten) {

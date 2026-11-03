@@ -91,6 +91,63 @@ class RecipeMacroCalculatorTest {
         assertThat(macros.proteinPct()).isLessThanOrEqualTo(100);
     }
 
+    @Test
+    void calculateDetailed_unidadeComPesoConhecido_usaGramasDaTabela() {
+        // Omeleta: 2 ovos (50 g cada, 143 kcal/100 g) -> 143 kcal.
+        Ingredient ovo = withId(ingredient("Ovo", "143", "13", "1", "10", "0"), 5L);
+        RecipeIngredient line = new RecipeIngredient(ovo, new BigDecimal("2"), "unidade");
+        UnitWeights weights = new UnitWeights(java.util.Map.of(
+            UnitWeights.key(5L, "unidade"),
+            new UnitWeights.Entry(new BigDecimal("50"), IngredientUnitWeight.Source.AI)
+        ));
+
+        RecipeMacroCalculator.Breakdown breakdown = calculator.calculateDetailed(List.of(line), weights);
+
+        assertThat(breakdown.macros().kcal()).isEqualByComparingTo("143.00");
+        assertThat(breakdown.lines().get(0).gramsUsed()).isEqualByComparingTo("100");
+        assertThat(breakdown.lines().get(0).origin()).isEqualTo(RecipeMacroCalculator.Origin.AI);
+        assertThat(breakdown.warnings()).isEmpty();
+    }
+
+    @Test
+    void calculateDetailed_unidadeSemPeso_ficaForaDoCalculoComAviso() {
+        Ingredient ovo = withId(ingredient("Ovo", "143", "13", "1", "10", "0"), 5L);
+        RecipeIngredient line = new RecipeIngredient(ovo, new BigDecimal("2"), "unidade");
+
+        RecipeMacroCalculator.Breakdown breakdown = calculator.calculateDetailed(List.of(line), UnitWeights.NONE);
+
+        assertThat(breakdown.macros().kcal()).isEqualByComparingTo("0");
+        assertThat(breakdown.lines().get(0).origin()).isEqualTo(RecipeMacroCalculator.Origin.MISSING);
+        assertThat(breakdown.lines().get(0).gramsUsed()).isNull();
+        assertThat(breakdown.warnings()).hasSize(1);
+    }
+
+    @Test
+    void calculateDetailed_quilosEmQuantidadeInvulgar_geraAviso() {
+        Ingredient tomate = withId(ingredient("Tomate", "18", "1", "4", "0", "1"), 11L);
+        RecipeIngredient line = new RecipeIngredient(tomate, new BigDecimal("40"), "kg");
+
+        RecipeMacroCalculator.Breakdown breakdown = calculator.calculateDetailed(List.of(line), UnitWeights.NONE);
+
+        assertThat(breakdown.macros().kcal()).isEqualByComparingTo("7200.00");
+        assertThat(breakdown.warnings()).anyMatch(warning -> warning.contains("Quantidade invulgar"));
+    }
+
+    @Test
+    void calculateDetailed_ingredienteSemCalorias_geraAviso() {
+        Ingredient pao = withId(ingredient("Pao integral", "0", "0", "0", "0", "0"), 13L);
+        RecipeIngredient line = new RecipeIngredient(pao, new BigDecimal("30"), "g");
+
+        RecipeMacroCalculator.Breakdown breakdown = calculator.calculateDetailed(List.of(line), UnitWeights.NONE);
+
+        assertThat(breakdown.warnings()).anyMatch(warning -> warning.contains("não tem calorias registadas"));
+    }
+
+    private Ingredient withId(Ingredient ingredient, Long id) {
+        org.springframework.test.util.ReflectionTestUtils.setField(ingredient, "id", id);
+        return ingredient;
+    }
+
     private Ingredient ingredient(String name, String kcal, String protein, String carbs, String fat, String fiber) {
         return new Ingredient(
             name,

@@ -87,12 +87,12 @@ function ShoppingFrame() {
 const BLOCKS = [
   {
     title: "O teu plano alimentar, dia a dia.",
-    body: "Sete dias, refeição a refeição, com kcal e macros sempre à vista — sem folhas de cálculo nem complicações.",
+    body: "Sete dias de refeições organizadas, com calorias e nutrientes à vista, para saberes o que comer sem complicações.",
     Frame: PlanFrame,
   },
   {
     title: "Cada receita com macros claros e passo-a-passo simples.",
-    body: "Ingredientes comuns, passos diretos, e o teu perfil de saúde sempre em conta.",
+    body: "Ingredientes, quantidades, informação nutricional e preparação passo a passo, considerando as preferências e necessidades alimentares.",
     Frame: RecipeFrame,
   },
   {

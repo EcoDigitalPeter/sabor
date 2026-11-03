@@ -1,4 +1,4 @@
-/* FE-P04 · DishGallery — galeria de pratos moçambicanos clicáveis */
+/* FE-P04 · DishGallery — galeria de pratos clicáveis */
 
 .grid {
   display: grid;
@@ -38,7 +38,7 @@
 .photoWrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 4 / 5;
   background: var(--cream-card-alt);
 }
 

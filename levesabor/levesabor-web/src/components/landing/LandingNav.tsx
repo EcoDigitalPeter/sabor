@@ -47,7 +47,7 @@ export function LandingNav() {
             transform="rotate(-90 20 20)"
           />
         </svg>
-        <span className={styles.wordmark}>ottimizo</span>
+        <span className={styles.wordmark}>ottimizzo</span>
       </a>
       <div className={styles.links}>
         <a href="#como-funciona" className={styles.link}>

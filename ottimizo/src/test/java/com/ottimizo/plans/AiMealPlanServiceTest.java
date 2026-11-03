@@ -85,6 +85,8 @@ class AiMealPlanServiceTest {
     @Mock
     private AiPromptService aiPromptService;
     @Mock
+    private MealSafetyCheckerService mealSafetyCheckerService;
+    @Mock
     private ChatClient.Builder chatClientBuilder;
     @Mock
     private ChatClient chatClient;
@@ -109,7 +111,7 @@ class AiMealPlanServiceTest {
         service = new AiMealPlanService(
             mealGenerations, mealPlans, mealPlanDays, mealPlanEntries,
             clientProfiles, recipeCatalogService, ingredientCatalogService, mealFeedbackService, recipeService, recipeSnapshotFactory,
-            recipeImageService, audit, aiPromptService, chatClientBuilder, objectMapper, null
+            recipeImageService, audit, aiPromptService, mealSafetyCheckerService, chatClientBuilder, objectMapper, null
         );
         ReflectionTestUtils.setField(service, "self", service);
 
@@ -133,6 +135,8 @@ class AiMealPlanServiceTest {
             .thenReturn(null);
         org.mockito.Mockito.lenient().when(ingredientCatalogService.eligibleFor(any()))
             .thenReturn(List.of());
+        org.mockito.Mockito.lenient().when(mealSafetyCheckerService.check(any(), any()))
+            .thenReturn(MealSafetyCheckerService.CheckResult.ok());
         org.mockito.Mockito.lenient().when(aiPromptService.getContent(PromptKey.WEEKLY_POOL_SYSTEM))
             .thenReturn("""
                 Es um chef planeador que compoe um pool semanal de receitas para Mocambique, combinando
@@ -223,7 +227,7 @@ class AiMealPlanServiceTest {
         when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
         when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
         when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
-        when(recipeCatalogService.eligibleFor(any(), any(), any())).thenReturn(List.of());
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any())).thenReturn(List.of());
 
         service.requestGeneration(actor);
 
@@ -243,7 +247,7 @@ class AiMealPlanServiceTest {
         when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
         when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
         when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
-        when(recipeCatalogService.eligibleFor(any(), any(), any())).thenReturn(List.of(recipeWithKcal(1L, 500)));
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any())).thenReturn(List.of(recipeWithKcal(1L, 500)));
 
         when(chatClient.prompt()).thenReturn(requestSpec);
         when(requestSpec.system(anyString())).thenReturn(requestSpec);
@@ -272,7 +276,7 @@ class AiMealPlanServiceTest {
 
         Recipe recipeA = recipeWithKcal(10L, 400);
         Recipe recipeB = recipeWithKcal(11L, 600);
-        when(recipeCatalogService.eligibleFor(any(), any(), any())).thenReturn(List.of(recipeA, recipeB));
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any())).thenReturn(List.of(recipeA, recipeB));
         when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
 
         // So especifica o dia 1 — os restantes dias caem no fallback deterministico
@@ -311,7 +315,7 @@ class AiMealPlanServiceTest {
         when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
         when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
         when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
-        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any()))
             .thenReturn(List.of(recipeWithKcal(10L, 400, "almoco")));
         when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L), ingredientWithId(8L)));
         when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
@@ -360,7 +364,7 @@ class AiMealPlanServiceTest {
         when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
         when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
         when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
-        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any()))
             .thenReturn(List.of(recipeWithKcal(10L, 400, "almoco")));
         when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L)));
         when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
@@ -396,7 +400,7 @@ class AiMealPlanServiceTest {
         Recipe recipe = recipeWithKcal(21L, 500);
         Recipe recipeWithImage = recipeWithKcal(21L, 500);
         recipeWithImage.applyImage("https://proj.supabase.co/storage/v1/object/public/recipe-images/receitas/21.png");
-        when(recipeCatalogService.eligibleFor(any(), any(), any())).thenReturn(List.of(recipe));
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any())).thenReturn(List.of(recipe));
         when(recipeImageService.ensureGenerated(21L)).thenReturn(recipeWithImage);
         when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
 
@@ -432,7 +436,7 @@ class AiMealPlanServiceTest {
         when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
 
         Recipe recipe = recipeWithKcal(22L, 500);
-        when(recipeCatalogService.eligibleFor(any(), any(), any())).thenReturn(List.of(recipe));
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any())).thenReturn(List.of(recipe));
         when(recipeImageService.ensureGenerated(22L)).thenThrow(new ServiceException(ErrorCode.LSA025_IMAGE_GENERATION_FAILED));
         when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
 
@@ -467,7 +471,7 @@ class AiMealPlanServiceTest {
         when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
 
         Recipe onlyEligible = recipeWithKcal(77L, 500);
-        when(recipeCatalogService.eligibleFor(any(), any(), any())).thenReturn(List.of(onlyEligible));
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any())).thenReturn(List.of(onlyEligible));
         when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
 
         when(chatClient.prompt()).thenReturn(requestSpec);
@@ -502,7 +506,7 @@ class AiMealPlanServiceTest {
         when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
         when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
         when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
-        when(recipeCatalogService.eligibleFor(any(), any(), any())).thenReturn(List.of(recipeWithKcal(1L, 500)));
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any())).thenReturn(List.of(recipeWithKcal(1L, 500)));
 
         MealPlan oldActive = new MealPlan(USER_ID, java.time.LocalDate.now().minusMonths(1).withDayOfMonth(1), objectMapper.createObjectNode());
         when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.of(oldActive));
@@ -532,7 +536,7 @@ class AiMealPlanServiceTest {
         Recipe pequenoAlmoco = recipeWithKcal(50L, 400, "pequeno-almoco");
         Recipe jantar = recipeWithKcal(51L, 600, "jantar");
         Recipe lanche = recipeWithKcal(52L, 200, "lanche");
-        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any()))
             .thenReturn(List.of(pequenoAlmoco, jantar, lanche));
         when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
 
@@ -577,7 +581,7 @@ class AiMealPlanServiceTest {
         when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
         when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
         when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
-        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any()))
             .thenReturn(List.of(recipeWithKcal(10L, 400, "almoco")));
         when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L)));
         when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
@@ -626,7 +630,7 @@ class AiMealPlanServiceTest {
         when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
         when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
         when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
-        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any()))
             .thenReturn(List.of(recipeWithKcal(10L, 400, "almoco")));
         when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L)));
         when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
@@ -669,7 +673,7 @@ class AiMealPlanServiceTest {
         when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
         when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
         when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
-        when(recipeCatalogService.eligibleFor(any(), any(), any()))
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any()))
             .thenReturn(List.of(recipeWithKcal(10L, 400, "almoco")));
         when(ingredientCatalogService.eligibleFor(any())).thenReturn(List.of(ingredientWithId(7L)));
         when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
@@ -732,7 +736,7 @@ class AiMealPlanServiceTest {
         when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
         when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
         when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
-        when(recipeCatalogService.eligibleFor(any(), any(), any())).thenReturn(List.of(recipeWithKcal(1L, 500)));
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any())).thenReturn(List.of(recipeWithKcal(1L, 500)));
 
         when(chatClient.prompt()).thenReturn(requestSpec);
         when(requestSpec.system(anyString())).thenReturn(requestSpec);
@@ -749,6 +753,123 @@ class AiMealPlanServiceTest {
             .anyMatch(prompt -> prompt.contains("so' repete uma receita quando rigorosamente nao houver"));
         assertThat(systemCaptor.getAllValues())
             .noneMatch(prompt -> prompt.contains("repetir e aceitavel se o catalogo for pequeno"));
+    }
+
+    // ---- checker de seguranca (MealSafetyCheckerService) ---------------------
+
+    @Test
+    void generateAsync_checkerAceitaNaPrimeiraTentativa_naoTentaCorrigir() {
+        CurrentUser actor = clientUser(USER_ID);
+        ClientProfile profile = completeProfile(USER_ID, 2);
+        when(clientProfiles.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
+        when(mealGenerations.existsByUserIdAndKindAndStatus(any(), any(), any())).thenReturn(false);
+        when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
+        when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any()))
+            .thenReturn(List.of(recipeWithKcal(10L, 400), recipeWithKcal(11L, 600)));
+        when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn("""
+            {"days":[{"day":1,"meals":[
+                {"mealSlot":"PEQUENO_ALMOCO","recipeId":10},
+                {"mealSlot":"ALMOCO","recipeId":11}
+            ]}]}
+            """);
+
+        service.requestGeneration(actor);
+
+        verify(mealSafetyCheckerService, times(1)).check(any(), any());
+        assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
+    }
+
+    @Test
+    void generateAsync_checkerRejeitaEDepoisAceitaCorrecao_regeneraUmaVezComProblemasApontados() {
+        CurrentUser actor = clientUser(USER_ID);
+        ClientProfile profile = completeProfile(USER_ID, 2);
+        when(clientProfiles.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
+        when(mealGenerations.existsByUserIdAndKindAndStatus(any(), any(), any())).thenReturn(false);
+        when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
+        when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any()))
+            .thenReturn(List.of(recipeWithKcal(10L, 400), recipeWithKcal(11L, 600)));
+        when(mealPlans.findByUserIdAndStatus(USER_ID, MealPlanStatus.ACTIVE)).thenReturn(Optional.empty());
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn("""
+            {"days":[{"day":1,"meals":[
+                {"mealSlot":"PEQUENO_ALMOCO","recipeId":10},
+                {"mealSlot":"ALMOCO","recipeId":11}
+            ]}]}
+            """);
+
+        when(mealSafetyCheckerService.check(any(), any())).thenReturn(
+            new MealSafetyCheckerService.CheckResult(
+                false,
+                List.of(new MealSafetyCheckerService.CheckIssue(1, MealSlot.ALMOCO, 11L, "contem amendoim, cliente e alergico")),
+                false
+            ),
+            MealSafetyCheckerService.CheckResult.ok()
+        );
+
+        service.requestGeneration(actor);
+
+        verify(mealSafetyCheckerService, times(2)).check(any(), any());
+        verify(callResponseSpec, times(2)).content();
+        var userCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(requestSpec, times(2)).user(userCaptor.capture());
+        assertThat(userCaptor.getAllValues().get(1)).contains("amendoim");
+        assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.READY);
+    }
+
+    @Test
+    void generateAsync_checkerRejeitaDuasVezes_marcaFailedComMealPlanUnsafe() {
+        CurrentUser actor = clientUser(USER_ID);
+        ClientProfile profile = completeProfile(USER_ID, 2);
+        when(clientProfiles.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
+        when(mealGenerations.existsByUserIdAndKindAndStatus(any(), any(), any())).thenReturn(false);
+        when(mealGenerations.countByUserIdAndKindAndCreatedAtGreaterThanEqual(any(), any(), any())).thenReturn(0L);
+        when(mealFeedbackService.likedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(mealFeedbackService.dislikedRecipeIds(USER_ID)).thenReturn(Set.of());
+        when(recipeCatalogService.eligibleForAiComposition(any(), any(), any()))
+            .thenReturn(List.of(recipeWithKcal(10L, 400), recipeWithKcal(11L, 600)));
+
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.system(anyString())).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.options(any(org.springframework.ai.chat.prompt.ChatOptions.class))).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn("""
+            {"days":[{"day":1,"meals":[
+                {"mealSlot":"PEQUENO_ALMOCO","recipeId":10},
+                {"mealSlot":"ALMOCO","recipeId":11}
+            ]}]}
+            """);
+
+        when(mealSafetyCheckerService.check(any(), any())).thenReturn(
+            new MealSafetyCheckerService.CheckResult(
+                false,
+                List.of(new MealSafetyCheckerService.CheckIssue(1, MealSlot.ALMOCO, 11L, "contem amendoim, cliente e alergico")),
+                false
+            )
+        );
+
+        service.requestGeneration(actor);
+
+        verify(mealSafetyCheckerService, times(2)).check(any(), any());
+        assertThat(lastSavedGeneration().status()).isEqualTo(MealGenerationStatus.FAILED);
+        assertThat(lastSavedGeneration().errorCode()).isEqualTo(ErrorCode.LSA032_MEAL_PLAN_UNSAFE.name());
+        verify(mealPlans, never()).save(any());
     }
 
     // ---- fixtures -----------------------------------------------------------

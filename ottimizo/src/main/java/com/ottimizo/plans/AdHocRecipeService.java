@@ -49,18 +49,27 @@ import org.springframework.transaction.annotation.Transactional;
  * ponta-a-ponta.
  *
  * <p><b>IA + anti-alucinacao (mesmo principio de {@link AiMealPlanService}):
- * </b> reaproveita-se {@link RecipeCatalogService#eligibleFor} (BE-C02,
- * mesmos filtros duros de saude/alergia + feedback) para obter o catalogo
- * elegivel como inspiracao de estilo, mas a composicao nova e feita a partir
- * de ingredientes curados vindos de {@link IngredientCatalogService}. A IA
+ * </b> reaproveita-se {@link RecipeCatalogService#eligibleForAiComposition}
+ * (BE-C02, so' feedback -- NAO filtra por doenca/alergia/exclusao, essa
+ * decisao passou a ser delegada ao prompt) para obter o catalogo elegivel
+ * como inspiracao de estilo, mas a composicao nova e feita a partir de
+ * ingredientes curados vindos de {@link IngredientCatalogService}. A IA
  * nunca inventa ingrediente nem macros: devolve linhas de ingrediente por id
  * e {@link RecipeService#createGenerated} persiste a receita real com macros
  * recalculados pelo catalogo. Se a IA falhar ou devolver ingrediente fora da
  * lista elegivel, cai-se numa receita existente do catalogo (ordenacao ja
  * prioriza "gostei", mesmo criterio deterministico usado em
- * {@link MealPlanSwapService}) em vez de falhar o pedido inteiro; esse
- * fallback continua a ser escolha de existente porque e' a rede de seguranca
- * barata/segura quando a IA nao consegue compor.
+ * {@link MealPlanSwapService}) em vez de falhar o pedido inteiro.
+ *
+ * <p><b>Checker de seguranca ({@link MealSafetyCheckerService}):</b> como o
+ * catalogo elegivel deixou de estar filtrado por doenca/alergia/exclusao,
+ * {@link #generateCheckedRecipe} valida SEMPRE a receita escolhida (IA ou
+ * fallback deterministico) antes de {@link #ensureImage}. Se o checker
+ * rejeitar uma receita composta pela IA, tenta-se UMA 2a vez, informada dos
+ * problemas apontados ({@link #correctionBlock}); se a receita rejeitada
+ * veio do fallback deterministico (nada a corrigir) ou a 2a tentativa ainda
+ * falhar, o pedido falha com {@link ErrorCode#LSA033_ADHOC_RECIPE_UNSAFE} em
+ * vez de devolver uma receita nao validada.
  *
  * <p><b>{@code mealSlot} nao filtra o catalogo elegivel enviado a IA</b>
  * (mesma decisao de ambito ja registada em {@code MealPlanSwapService} —
@@ -78,6 +87,8 @@ public class AdHocRecipeService {
 
     private static final Logger log = LoggerFactory.getLogger(AdHocRecipeService.class);
     private static final int MAX_ATTEMPTS = 2;
+    /** Mesmo racional de {@code AiMealPlanService.CHECKER_LOOP_MAX_ATTEMPTS}. */
+    private static final int CHECKER_LOOP_MAX_ATTEMPTS = 2;
 
     /** Mesmo racional de {@link AiMealPlanService}: uma receita composta a partir de ingredientes curados. */
     private static final String ADHOC_RECIPE_JSON_SCHEMA = """
@@ -122,6 +133,7 @@ public class AdHocRecipeService {
     private final RecipeImageService recipeImageService;
     private final AuditService audit;
     private final AiPromptService aiPromptService;
+    private final MealSafetyCheckerService mealSafetyCheckerService;
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper;
     /** Auto-referencia via proxy (@Lazy self-injection) — mesmo motivo documentado em {@link AiMealPlanService}. */
@@ -142,6 +154,7 @@ public class AdHocRecipeService {
         RecipeImageService recipeImageService,
         AuditService audit,
         AiPromptService aiPromptService,
+        MealSafetyCheckerService mealSafetyCheckerService,
         ChatClient.Builder chatClientBuilder,
         ObjectMapper objectMapper,
         @Lazy AdHocRecipeService self
@@ -157,6 +170,7 @@ public class AdHocRecipeService {
         this.recipeImageService = recipeImageService;
         this.audit = audit;
         this.aiPromptService = aiPromptService;
+        this.mealSafetyCheckerService = mealSafetyCheckerService;
         this.chatClient = chatClientBuilder.build();
         this.objectMapper = objectMapper;
         this.self = self;
@@ -196,20 +210,71 @@ public class AdHocRecipeService {
             ClientProfile profile = clientProfiles.findByUserId(userId).orElse(null);
             Set<Long> liked = mealFeedbackService.likedRecipeIds(userId);
             Set<Long> disliked = mealFeedbackService.dislikedRecipeIds(userId);
-            List<Recipe> eligible = recipeCatalogService.eligibleFor(profile, liked, disliked);
+            List<Recipe> eligible = recipeCatalogService.eligibleForAiComposition(profile, liked, disliked);
             List<Ingredient> eligibleIngredients = ingredientCatalogService.eligibleFor(profile);
 
             if (eligible.isEmpty()) {
                 throw new ServiceException(ErrorCode.LSA018_INSUFFICIENT_CATALOG);
             }
 
-            Recipe chosen = chooseRecipe(request, profile, eligible, eligibleIngredients);
-            Recipe withImage = ensureImage(chosen);
+            ChosenRecipe chosen = generateCheckedRecipe(request, profile, eligible, eligibleIngredients);
+            Recipe withImage = ensureImage(chosen.recipe());
             self.markReady(requestId, recipeSnapshotFactory.from(withImage));
         } catch (Exception ex) {
             log.warn("Pedido avulso {} falhou: {}", requestId, ex.toString(), ex);
             self.markFailed(requestId);
         }
+    }
+
+    /** Uma receita escolhida/composta e se veio ou nao de um caminho com IA (ver {@link #generateCheckedRecipe}). */
+    private record ChosenRecipe(Recipe recipe, boolean aiDriven) {
+    }
+
+    /**
+     * Chama {@link #chooseRecipe} e insiste, no maximo
+     * {@link #CHECKER_LOOP_MAX_ATTEMPTS} vezes, ate' o
+     * {@link MealSafetyCheckerService} validar a receita escolhida -- a 2a
+     * tentativa (se chegar la') recebe os problemas apontados pela 1a via
+     * {@link #correctionBlock}. Esgotadas as tentativas sem uma receita
+     * valida, o pedido falha ({@link ErrorCode#LSA033_ADHOC_RECIPE_UNSAFE})
+     * em vez de devolver uma receita nao validada.
+     */
+    private ChosenRecipe generateCheckedRecipe(
+        AdHocRecipeRequest request, ClientProfile profile, List<Recipe> eligible, List<Ingredient> eligibleIngredients
+    ) {
+        String correctionNote = "";
+        for (int attempt = 1; attempt <= CHECKER_LOOP_MAX_ATTEMPTS; attempt++) {
+            ChosenRecipe chosen = chooseRecipe(request, profile, eligible, eligibleIngredients, correctionNote);
+            MealSafetyCheckerService.CheckResult result = mealSafetyCheckerService.check(
+                profile,
+                List.of(new MealSafetyCheckerService.MealEntryForCheck(null, request.mealSlot(), chosen.recipe()))
+            );
+            if (result.valid()) {
+                if (attempt > 1) {
+                    log.info("Pedido avulso {}: checker de seguranca aceitou a receita corrigida na tentativa {}/{}",
+                        request.id(), attempt, CHECKER_LOOP_MAX_ATTEMPTS);
+                }
+                return chosen;
+            }
+            log.warn("Pedido avulso {}: checker de seguranca rejeitou a receita na tentativa {}/{} ({} problema(s)): {}",
+                request.id(), attempt, CHECKER_LOOP_MAX_ATTEMPTS, result.issues().size(), result.issues());
+            if (!chosen.aiDriven()) {
+                break;
+            }
+            correctionNote = correctionBlock(result);
+        }
+        throw new ServiceException(ErrorCode.LSA033_ADHOC_RECIPE_UNSAFE);
+    }
+
+    private String correctionBlock(MealSafetyCheckerService.CheckResult result) {
+        StringBuilder builder = new StringBuilder(
+            "Correcoes obrigatorias da validacao anterior (um verificador de seguranca rejeitou a receita "
+                + "anterior por estes motivos -- corrige-os agora, mesmo que isso signifique compor uma "
+                + "receita diferente):\n");
+        for (MealSafetyCheckerService.CheckIssue issue : result.issues()) {
+            builder.append("- problema=").append(issue.reason()).append('\n');
+        }
+        return builder.toString();
     }
 
     /**
@@ -220,11 +285,12 @@ public class AdHocRecipeService {
      * {@link #fallbackRecipe} — nunca se falha o pedido inteiro por causa da
      * IA.
      */
-    private Recipe chooseRecipe(
+    private ChosenRecipe chooseRecipe(
         AdHocRecipeRequest request,
         ClientProfile profile,
         List<Recipe> eligible,
-        List<Ingredient> eligibleIngredients
+        List<Ingredient> eligibleIngredients,
+        String correctionNote
     ) {
         Set<Long> eligibleIngredientIds = eligibleIngredients.stream()
             .map(Ingredient::id)
@@ -232,14 +298,14 @@ public class AdHocRecipeService {
 
         if (eligibleIngredientIds.isEmpty()) {
             log.warn("Pedido avulso {}: sem ingredientes elegiveis para compor, a usar fallback do catalogo", request.id());
-            return fallbackRecipe(eligible, request.mealSlot());
+            return new ChosenRecipe(fallbackRecipe(eligible, request.mealSlot()), false);
         }
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
                 String answer = chatClient.prompt()
                     .system(systemPrompt())
-                    .user(userPrompt(request, profile, eligible, eligibleIngredients))
+                    .user(userPrompt(request, profile, eligible, eligibleIngredients, correctionNote))
                     .options(adHocResponseOptions())
                     .call()
                     .content();
@@ -257,7 +323,7 @@ public class AdHocRecipeService {
                     );
                     log.info("Pedido avulso {}: IA compos recipeId={} na tentativa {}/{}",
                         request.id(), generated.id(), attempt, MAX_ATTEMPTS);
-                    return generated;
+                    return new ChosenRecipe(generated, true);
                 }
                 log.warn("Pedido avulso {}: tentativa {}/{} devolveu composicao invalida ou ingrediente fora da paleta elegivel: {}",
                     request.id(), attempt, MAX_ATTEMPTS, answer);
@@ -271,7 +337,7 @@ public class AdHocRecipeService {
         log.warn("Pedido avulso {}: IA esgotou {} tentativas, a usar fallback deterministico -- recipeId={} "
                 + "(mealSlot pedido={}, mealTag da receita escolhida={})",
             request.id(), MAX_ATTEMPTS, fallback.id(), request.mealSlot(), fallback.mealTag());
-        return fallback;
+        return new ChosenRecipe(fallback, false);
     }
 
     private GeneratedRecipeDraft parseGeneratedRecipe(JsonNode parsed, Set<Long> eligibleIngredientIds) {
@@ -366,14 +432,16 @@ public class AdHocRecipeService {
         AdHocRecipeRequest request,
         ClientProfile profile,
         List<Recipe> eligible,
-        List<Ingredient> eligibleIngredients
+        List<Ingredient> eligibleIngredients,
+        String correctionNote
     ) {
         return """
             Refeicao pedida: %s.
             Objectivo do pedido: %s.
             Objectivo geral do perfil: %s.
             Observacoes do cliente: %s.
-
+            %s
+            %s
             Ingredientes elegiveis para compor (usa apenas estes ids):
             %s
 
@@ -384,9 +452,41 @@ public class AdHocRecipeService {
                 request.goal() == null ? "nao definido" : request.goal(),
                 profile == null || profile.goal() == null ? "nao definido" : profile.goal(),
                 request.note() == null || request.note().isBlank() ? "nenhuma" : request.note(),
+                safetyProfileBlock(profile),
+                correctionNote,
                 ingredientPrompt(eligibleIngredients),
                 recipePrompt(eligible)
             );
+    }
+
+    /**
+     * Bloco de seguranca do perfil injectado no prompt -- a decisao de
+     * filtrar por doenca/alergia/exclusao deixou de ser feita em Java
+     * ({@link RecipeCatalogService#eligibleForAiComposition},
+     * {@link IngredientCatalogService#eligibleFor}) e passa a ser delegada
+     * inteiramente a IA, validada depois por {@code MealSafetyCheckerService}.
+     * Mesmo bloco/racional de {@link AiMealPlanService#safetyProfileBlock}.
+     */
+    private String safetyProfileBlock(ClientProfile profile) {
+        return """
+            Restricoes de seguranca do cliente (prioridade maxima, acima de qualquer outra escolha):
+            - Condicoes de saude: %s
+            - Alergias: %s
+            - Alimentos excluidos: %s
+            - Preferencias alimentares: %s
+            Nunca escolhas nem cries uma receita que contenha, entre os seus ingredientes, qualquer
+            alergia/exclusao listada acima, nem que viole a condicao de saude indicada (ex.: celiaco
+            -- so' receitas/ingredientes sem gluten, ve o healthTags/contemGluten recebido).
+            """.formatted(
+                listOrNone(profile == null ? null : profile.healthConditions()),
+                listOrNone(profile == null ? null : profile.allergies()),
+                listOrNone(profile == null ? null : profile.foodExclusions()),
+                listOrNone(profile == null ? null : profile.dietaryPreferences())
+            );
+    }
+
+    private String listOrNone(List<String> values) {
+        return values == null || values.isEmpty() ? "nenhuma" : String.join(", ", values);
     }
 
     private String ingredientPrompt(List<Ingredient> eligibleIngredients) {
@@ -402,6 +502,7 @@ public class AdHocRecipeService {
                 .append("; carbs100g=").append(ingredient.carbsPer100g())
                 .append("; gordura100g=").append(ingredient.fatPer100g())
                 .append("; fibra100g=").append(ingredient.fiberPer100g())
+                .append("; contemGluten=").append(ingredient.containsGluten())
                 .append('\n');
         }
         return builder.toString();
@@ -415,9 +516,17 @@ public class AdHocRecipeService {
                 .append("; nome=").append(recipe.name())
                 .append("; kcal=").append(recipe.kcal())
                 .append("; tag=").append(recipe.mealTag())
+                .append("; healthTags=").append(recipe.healthTags())
+                .append("; ingredientes=[").append(recipeIngredientNames(recipe)).append("]")
                 .append('\n');
         }
         return builder.toString();
+    }
+
+    private String recipeIngredientNames(Recipe recipe) {
+        return recipe.ingredients().stream()
+            .map(line -> line.ingredient().name())
+            .collect(Collectors.joining(", "));
     }
 
     /**

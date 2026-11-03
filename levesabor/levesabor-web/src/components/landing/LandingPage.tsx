@@ -22,26 +22,26 @@ const STEPS = [
   },
   {
     num: "02",
-    title: "A IA gera o plano",
-    desc: "A IA cria um plano alimentar personalizado, adaptado aos teus objectivos, preferências e estilo de vida.",
+    title: "A Ottimizzo cria o teu plano",
+    desc: "A Ottimizzo cria um plano semanal adaptado às necessidades e preferências de quem vai comer.",
     icon: Sparkles,
   },
   {
     num: "03",
-    title: "Receitas",
-    desc: "Cada refeição vem com receita clara e ingredientes simples e fáceis de encontrar.",
+    title: "Receitas passo a passo",
+    desc: "Cada refeição inclui ingredientes, quantidades e instruções simples de preparação.",
     icon: BookOpen,
   },
   {
     num: "04",
-    title: "Lista de compras",
-    desc: "Recebes automaticamente a lista da semana, organizada e sem desperdício.",
+    title: "Lista de compras inteligente",
+    desc: "A Ottimizzo cria automaticamente a tua lista de compras, semanal ou mensal, evitando excessos e desperdícios.",
     icon: ShoppingBasket,
   },
   {
     num: "05",
-    title: "Encomenda à loja parceira",
-    desc: "Envia a tua lista para uma loja parceira ou utiliza-a nas tuas próprias compras.",
+    title: "Compra onde te convém",
+    desc: "Usa a tua lista de compras ou envia-a directamente para uma das lojas parceiras da Ottimizzo de forma simples e rápida.",
     icon: Store,
   },
 ];
@@ -123,7 +123,7 @@ export function LandingPage() {
             <h1 className={styles.heroTitle}>Alimentação inteligente, pensada para ti.</h1>
             <p className={styles.heroSubtitle}>
               Diz-nos o teu objectivo, as tuas preferências alimentares e o teu orçamento. A Ottimizzo cria um plano semanal com
-              refeições reais — ajustado a ti.
+              refeições reais e ajustado a ti.
             </p>
             <div className={styles.heroActions}>
               <a href="#demo" className={styles.heroPrimaryCta}>
@@ -140,7 +140,7 @@ export function LandingPage() {
               Grátis · sem cartão · 2 minutos
             </p>
             <p className={styles.heroDisclaimer}>
-              A Ottimizzo não substitui o teu médico ou nutricionista — trabalha sempre a par de quem já cuida da
+              A Ottimizzo não substitui o teu médico ou nutricionista e trabalha sempre a par de quem já cuida da
               tua saúde.
             </p>
           </div>
@@ -148,8 +148,8 @@ export function LandingPage() {
             <Image
               src="/images/hero-prato/hero-prato.webp"
               alt=""
-              width={960}
-              height={960}
+              width={378}
+              height={488}
               priority
               className={styles.heroPhoto}
               aria-hidden="true"
@@ -158,7 +158,7 @@ export function LandingPage() {
             <div className={styles.heroPhotoBadge} aria-hidden="true">
               <Sparkles size={13} strokeWidth={2} className={styles.heroPhotoBadgeIcon} />
               <span>
-                <strong>Sugestão do Dia</strong> — Matapa com Caranguejo e Xima
+                <strong>Sugestão do Dia</strong> — Peixe grelhado com puré de batata-doce
               </span>
             </div>
             <HeroQuiz />
@@ -336,7 +336,7 @@ export function LandingPage() {
         <div className={styles.footerInner}>
           <div className={styles.footerTop}>
             <div className={styles.footerBrand}>
-              <span className={styles.footerWordmark}>ottimizo</span>
+              <span className={styles.footerWordmark}>ottimizzo</span>
               <p className={styles.footerTagline}>
                 A nossa visão: comida real, adaptada a cada pessoa — sem depender de quem pode pagar um
                 nutricionista particular.

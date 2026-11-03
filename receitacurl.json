@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Login real Supabase (utilizador peter@gmail.com) + disparo geracao de plano
+# no backend local (precisa do backend a correr em localhost:8080).
+
+AT=$(curl -s -X POST "https://fdbgtfafynvteakamkuf.supabase.co/auth/v1/token?grant_type=password" \
+  -H "apikey: sb_publishable_FZgyFl-JT1I2weI5XVa4EA_D5IyYKl4" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"peter@gmail.com","password":"123456789p"}' \
+  | grep -oE '"access_token":"[^"]+"' | cut -d'"' -f4)
+
+echo "TOKEN: ${AT:0:20}..."
+
+curl -i -X POST "http://localhost:8080/api/v1/me/meal-plans" \
+  -H "Authorization: Bearer $AT" \
+  -H "Content-Type: application/json" \
+  -d '{}'

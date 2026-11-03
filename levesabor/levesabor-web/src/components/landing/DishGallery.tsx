@@ -1,5 +1,5 @@
 "use client";
-// FE-P04/FE-P07 · DishGallery — galeria de 8 pratos moçambicanos; clique expande com MacroRing +
+// FE-P04/FE-P07 · DishGallery — galeria de 8 pratos, um por momento do dia; clique expande com MacroRing +
 // CTA (padrão da Fotor: cartões de prato clicáveis). Mostra a foto real quando existe
 // (`dish.image`, gerada via public/images/pratos/PROMPT.md); sem foto, cai no placeholder em
 // círculo/ícone — a página nunca depende de um asset existir.

@@ -95,18 +95,47 @@ public class RecipeCatalogService {
             .filter(recipe -> !containsExcludedIngredient(recipe, exclusionTerms))
             .collect(Collectors.toCollection(ArrayList::new));
 
+        return finalizeEligible(eligible, liked);
+    }
+
+    /**
+     * Variante de {@link #eligibleFor} usada apenas por {@code AiMealPlanService}
+     * e {@code AdHocRecipeService}: NAO aplica os filtros duros de gluten
+     * (doenca celiaca) nem de alergia/exclusao alimentar -- essa decisao de
+     * seguranca passa a ser delegada ao prompt da IA, validada depois por
+     * {@code MealSafetyCheckerService}. {@link #eligibleFor} continua
+     * inalterado e e' quem {@code MealPlanSwapService} usa (esse fluxo nao tem
+     * IA nenhuma para compensar a perda do filtro, por isso mantem os filtros
+     * duros).
+     */
+    @Transactional(readOnly = true)
+    public List<Recipe> eligibleForAiComposition(ClientProfile profile, Set<Long> likedRecipeIds, Set<Long> dislikedRecipeIds) {
+        Set<Long> liked = likedRecipeIds == null ? Set.of() : likedRecipeIds;
+        Set<Long> disliked = dislikedRecipeIds == null ? Set.of() : dislikedRecipeIds;
+
+        List<Recipe> eligible = recipeRepository.findByStatus(RecipeStatus.PUBLISHED).stream()
+            .filter(recipe -> !disliked.contains(recipe.id()))
+            .collect(Collectors.toCollection(ArrayList::new));
+
+        return finalizeEligible(eligible, liked);
+    }
+
+    /**
+     * Reordena por preferencia ("gostei" primeiro, ordem estavel) e
+     * inicializa as colecoes lazy (ingredients, steps) ainda dentro desta
+     * transaccao: os chamadores (AiMealPlanService/AdHocRecipeService/
+     * MealPlanSwapService) usam estas receitas mais tarde, ja fora desta
+     * sessao Hibernate (ex. RecipeSnapshotFactory#from numa transaccao
+     * propria e posterior) -- sem isto, qualquer acesso a ingredients()/
+     * steps() nessa altura rebenta com LazyInitializationException,
+     * mesmo a entidade estando "detached" dentro de outra @Transactional.
+     */
+    private List<Recipe> finalizeEligible(List<Recipe> eligible, Set<Long> liked) {
         // Sort estavel (List.sort/TimSort): so reordena por preferencia,
         // preservando a ordem relativa dentro do grupo "preferida" e do
         // grupo "restante".
         eligible.sort(Comparator.comparing(recipe -> !liked.contains(recipe.id())));
 
-        // Inicializa as colecoes lazy (ingredients, steps) ainda dentro desta
-        // transaccao: os chamadores (AiMealPlanService/AdHocRecipeService/
-        // MealPlanSwapService) usam estas receitas mais tarde, ja fora desta
-        // sessao Hibernate (ex. RecipeSnapshotFactory#from numa transaccao
-        // propria e posterior) -- sem isto, qualquer acesso a ingredients()/
-        // steps() nessa altura rebenta com LazyInitializationException,
-        // mesmo a entidade estando "detached" dentro de outra @Transactional.
         eligible.forEach(recipe -> {
             Hibernate.initialize(recipe.ingredients());
             Hibernate.initialize(recipe.steps());

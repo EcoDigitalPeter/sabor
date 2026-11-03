@@ -130,6 +130,7 @@ public class AiPromptService {
                 Este conteudo e partilhado: e interpolado tanto em WEEKLY_POOL_SYSTEM como em ADHOC_SYSTEM.
                 Evita regras que so facam sentido num desses contextos, salvo se forem claramente gerais.
                 """;
+            case MEAL_SAFETY_CHECKER_SYSTEM, UNIT_WEIGHT_ESTIMATOR_SYSTEM -> "";
         };
     }
 
@@ -141,6 +142,7 @@ public class AiPromptService {
             case WEEKLY_POOL_SYSTEM -> List.of("d", "d", "d", "d", "s");
             case ADHOC_SYSTEM -> List.of("s");
             case MEAL_COMPOSITION_RULES -> List.of();
+            case MEAL_SAFETY_CHECKER_SYSTEM, UNIT_WEIGHT_ESTIMATOR_SYSTEM -> List.of();
         };
         List<String> actual = formatTokens(content);
         if (!actual.equals(expected)) {
@@ -152,6 +154,9 @@ public class AiPromptService {
                 case ADHOC_SYSTEM -> content.formatted("regras");
                 case MEAL_COMPOSITION_RULES -> {
                     // Este prompt e' interpolado como argumento de %s noutros prompts, nao formatado directamente.
+                }
+                case MEAL_SAFETY_CHECKER_SYSTEM, UNIT_WEIGHT_ESTIMATOR_SYSTEM -> {
+                    // Sem placeholders -- enviado directamente como system prompt.
                 }
             }
         } catch (IllegalFormatException ex) {

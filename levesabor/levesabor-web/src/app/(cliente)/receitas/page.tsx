@@ -75,7 +75,7 @@ export default function ReceitasPage() {
       <header className={styles.header}>
         <h1 className={styles.title}>Receitas</h1>
         <p className={styles.subtitle}>
-          Explora o catálogo todo de pratos moçambicanos — não só os que já estão no teu plano.
+          Explora o catálogo todo de receitas — não só as que já estão no teu plano.
         </p>
       </header>
 

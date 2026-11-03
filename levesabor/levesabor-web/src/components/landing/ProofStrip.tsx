@@ -4,8 +4,8 @@ import styles from "./ProofStrip.module.css";
 
 const CLAIMS = [
   "Criado em Moçambique, pensado para o mundo",
-  "Pratos reconhecíveis — da matapa à mucapata",
-  "Leve, rápido e económico em dados móveis",
+  "O teu plano semanal, à medida da tua família",
+  "Das refeições à lista de compras, tudo num só lugar",
   "Grátis durante o lançamento",
 ];
 

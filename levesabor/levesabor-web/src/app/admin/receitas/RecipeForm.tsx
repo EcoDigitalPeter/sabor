@@ -9,7 +9,15 @@ import { Plus, Trash2, ArrowUp, ArrowDown } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { applySimpleFieldErrors, groupArrayFieldErrors, resolveApiFieldErrors } from "@/lib/formErrors";
 import { useAdminIngredients } from "@/hooks/useAdminIngredients";
-import { useCreateRecipe, useUpdateRecipe, type Recipe, type RecipeRequest } from "@/hooks/useAdminRecipes";
+import {
+  useCreateRecipe,
+  useEstimateRecipeMacros,
+  useUpdateRecipe,
+  type Recipe,
+  type RecipeMacroEstimate,
+  type RecipeMacroEstimateOrigin,
+  type RecipeRequest,
+} from "@/hooks/useAdminRecipes";
 import { HEALTH_TAGS_VOCAB } from "@/data/health-tags";
 import { FormField, formFieldErrorId } from "@/components/ui/FormField";
 import { Input } from "@/components/ui/Input";
@@ -31,8 +39,20 @@ export type RecipeFormProps = {
 };
 
 type FormErrors = Partial<
-  Record<"name" | "prepMinutes" | "servings" | "estimatedCostMt" | "ingredients" | "steps", string>
+  Record<"name" | "prepMinutes" | "servings" | "estimatedCostMt" | "ingredients" | "steps" | "overrideKcal", string>
 >;
+
+const ORIGIN_LABELS: Record<RecipeMacroEstimateOrigin, string> = {
+  DIRECT: "Directo",
+  TABLE: "Tabela",
+  AI: "Estimado pela IA",
+  MISSING: "Sem peso conhecido",
+};
+
+function pctToString(flat?: number | null, legacy?: number): string {
+  const value = flat ?? legacy;
+  return value != null ? String(value) : "";
+}
 
 function newKey(): string {
   return Math.random().toString(36).slice(2);
@@ -152,8 +172,22 @@ export function RecipeForm({ mode, recipe, onSaved }: RecipeFormProps) {
   const [ingredients, setIngredients] = useState<IngredientRow[]>(() => toIngredientRows(recipe));
   const [steps, setSteps] = useState<StepRow[]>(() => toStepRows(recipe));
   const [healthTags, setHealthTags] = useState<string[]>(recipe?.healthTags ?? []);
-  const [useOverride, setUseOverride] = useState(false);
-  const [overrideMacros, setOverrideMacros] = useState({ proteina: "", carbs: "", gordura: "", fibra: "" });
+  const [useOverride, setUseOverride] = useState(recipe?.macrosOverride ?? false);
+  const [overrideKcal, setOverrideKcal] = useState(
+    recipe?.macrosOverride && recipe.kcal != null ? String(recipe.kcal) : "",
+  );
+  const [overrideMacros, setOverrideMacros] = useState(() =>
+    recipe?.macrosOverride
+      ? {
+          proteina: pctToString(recipe.proteinPct, recipe.macros?.proteina),
+          carbs: pctToString(recipe.carbsPct, recipe.macros?.carbs),
+          gordura: pctToString(recipe.fatPct, recipe.macros?.gordura),
+          fibra: pctToString(recipe.fiberPct, recipe.macros?.fibra),
+        }
+      : { proteina: "", carbs: "", gordura: "", fibra: "" },
+  );
+  const estimateMacros = useEstimateRecipeMacros();
+  const [estimate, setEstimate] = useState<RecipeMacroEstimate | null>(null);
   const [errors, setErrors] = useState<FormErrors>({});
   const [ingredientErrors, setIngredientErrors] = useState<Record<string, string>>({});
   const [stepErrors, setStepErrors] = useState<Record<string, string>>({});
@@ -210,8 +244,39 @@ export function RecipeForm({ mode, recipe, onSaved }: RecipeFormProps) {
     if (validIngredients.length === 0) nextErrors.ingredients = "Adiciona pelo menos um ingrediente com quantidade.";
     const validSteps = steps.filter((row) => row.text.trim().length > 0);
     if (validSteps.length < 2) nextErrors.steps = "Adiciona pelo menos 2 passos.";
+    if (useOverride && (overrideKcal.trim() === "" || Number(overrideKcal) < 0 || Number(overrideKcal) > 900)) {
+      nextErrors.overrideKcal = "Indica as calorias da receita (entre 0 e 900).";
+    }
     return nextErrors;
   }
+
+  const estimableLines = ingredients
+    .filter((row) => row.ingredientId && row.quantity && row.unit.trim())
+    .map((row) => ({ ingredientId: Number(row.ingredientId), quantity: Number(row.quantity), unit: row.unit.trim() }));
+
+  function handleEstimate() {
+    setEstimate(null);
+    estimateMacros.mutate(estimableLines, { onSuccess: setEstimate });
+  }
+
+  function applyEstimate() {
+    if (!estimate) return;
+    setUseOverride(true);
+    setOverrideKcal(String(Math.round(estimate.kcal)));
+    setOverrideMacros({
+      proteina: String(estimate.proteinPct),
+      carbs: String(estimate.carbsPct),
+      gordura: String(estimate.fatPct),
+      fibra: String(estimate.fiberPct),
+    });
+    showToast("Valores aplicados ao formulário. Revê-os e guarda a receita para os manter.");
+  }
+
+  const estimateError = estimateMacros.error
+    ? estimateMacros.error instanceof ApiError
+      ? estimateMacros.error.message
+      : "Não foi possível estimar agora. Podes tentar outra vez ou preencher os valores à mão."
+    : null;
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -237,14 +302,14 @@ export function RecipeForm({ mode, recipe, onSaved }: RecipeFormProps) {
       steps: steps
         .filter((row) => row.text.trim().length > 0)
         .map((row, index) => ({ order: index + 1, text: row.text.trim() })),
+      macrosOverride: useOverride,
       ...(useOverride
         ? {
-            macrosOverride: {
-              proteina: Number(overrideMacros.proteina) || 0,
-              carbs: Number(overrideMacros.carbs) || 0,
-              gordura: Number(overrideMacros.gordura) || 0,
-              fibra: Number(overrideMacros.fibra) || 0,
-            },
+            kcal: Number(overrideKcal) || 0,
+            proteinPct: Number(overrideMacros.proteina) || 0,
+            carbsPct: Number(overrideMacros.carbs) || 0,
+            fatPct: Number(overrideMacros.gordura) || 0,
+            fiberPct: Number(overrideMacros.fibra) || 0,
           }
         : {}),
     };
@@ -511,13 +576,103 @@ export function RecipeForm({ mode, recipe, onSaved }: RecipeFormProps) {
               }}
             />
             <p className={styles.macroHint}>
-              Calculadas automaticamente a partir dos ingredientes. Guarda a receita outra vez depois de alterar
-              ingredientes para atualizar.
+              {recipe.macrosOverride
+                ? "Valores definidos à mão. Não mudam quando alteras os ingredientes."
+                : "Calculadas automaticamente a partir dos ingredientes. Guarda a receita outra vez depois de alterar ingredientes para atualizar."}
             </p>
           </div>
         ) : (
           <p className={styles.macroHint}>As macros são calculadas automaticamente ao guardar a receita.</p>
         )}
+
+        <div className={styles.estimateActions}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            loading={estimateMacros.isPending}
+            disabled={estimableLines.length === 0 || estimateMacros.isPending}
+            onClick={handleEstimate}
+          >
+            Estimar com IA
+          </Button>
+          <p className={styles.macroHint}>
+            Calcula as calorias a partir dos ingredientes do catálogo. Tu revês o resultado antes de o aplicares, e
+            nada é guardado até guardares a receita.
+          </p>
+        </div>
+        {estimateError ? (
+          <p role="alert" className={styles.submitError}>
+            {estimateError}
+          </p>
+        ) : null}
+
+        {estimate ? (
+          <div className={styles.estimatePanel} aria-label="Detalhe da estimativa de calorias">
+            <div className={styles.estimateTableWrap}>
+              <table className={styles.estimateTable}>
+                <thead>
+                  <tr>
+                    <th scope="col">Ingrediente</th>
+                    <th scope="col">Quantidade</th>
+                    <th scope="col" className={styles.estimateNumber}>Gramas usadas</th>
+                    <th scope="col" className={styles.estimateNumber}>kcal / 100 g</th>
+                    <th scope="col" className={styles.estimateNumber}>kcal</th>
+                    <th scope="col">Origem</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {estimate.lines.map((line, index) => (
+                    <tr key={`${line.ingredientId}-${index}`}>
+                      <td>{line.ingredientName}</td>
+                      <td>
+                        {line.quantity} {line.unit}
+                      </td>
+                      <td className={styles.estimateNumber}>{line.gramsUsed ?? "—"}</td>
+                      <td className={styles.estimateNumber}>{line.kcalPer100g}</td>
+                      <td className={styles.estimateNumber}>{line.kcal}</td>
+                      <td>{ORIGIN_LABELS[line.origin]}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className={styles.estimateTotal}>
+              Total estimado: <strong>{estimate.kcal} kcal</strong> · proteína {estimate.proteinPct}% · hidratos{" "}
+              {estimate.carbsPct}% · gordura {estimate.fatPct}% · fibra {estimate.fiberPct}%
+            </p>
+            {estimate.warnings.length > 0 ? (
+              <div>
+                <p className={styles.macroHint}>Para rever antes de aplicar:</p>
+                <ul className={styles.estimateList}>
+                  {estimate.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {estimate.kcalSuggestions.length > 0 ? (
+              <div>
+                <p className={styles.macroHint}>
+                  Sugestões de calorias por 100 g para ingredientes sem valor registado. São só informativas e não
+                  alteram o catálogo:
+                </p>
+                <ul className={styles.estimateList}>
+                  {estimate.kcalSuggestions.map((suggestion) => (
+                    <li key={suggestion.ingredientId}>
+                      {suggestion.ingredientName}: cerca de {suggestion.kcalPer100g} kcal / 100 g
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <div>
+              <Button type="button" variant="primary" size="sm" onClick={applyEstimate}>
+                Aplicar estes valores
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         <Checkbox
           label="Usar valores de macros personalizados (em vez do cálculo automático)"
@@ -527,6 +682,17 @@ export function RecipeForm({ mode, recipe, onSaved }: RecipeFormProps) {
 
         {useOverride ? (
           <div className={styles.row}>
+            <FormField label="Calorias (kcal)" htmlFor={`${idPrefix}-ov-k`} required error={errors.overrideKcal}>
+              <Input
+                id={`${idPrefix}-ov-k`}
+                type="number"
+                min={0}
+                max={900}
+                value={overrideKcal}
+                error={!!errors.overrideKcal}
+                onChange={(event) => setOverrideKcal(event.target.value)}
+              />
+            </FormField>
             <FormField label="Proteína %" htmlFor={`${idPrefix}-ov-p`}>
               <Input
                 id={`${idPrefix}-ov-p`}

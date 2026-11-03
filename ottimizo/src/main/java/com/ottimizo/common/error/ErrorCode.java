@@ -30,7 +30,8 @@ public enum ErrorCode {
     LSA030_INVALID_ORDER_TRANSITION(HttpStatus.CONFLICT, "Transicao de estado invalida."),
     LSA031_IMPORT_ALREADY_PROCESSED(HttpStatus.CONFLICT, "Este import ja foi aplicado ou nao esta valido para confirmar."),
     LSA026_RECIPE_IN_USE(HttpStatus.CONFLICT, "Esta receita esta a ser usada num plano de refeicoes e nao pode ser eliminada."),
-    LSA099_INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR, "Erro interno. A equipa foi notificada.");
+    LSA032_MEAL_PLAN_UNSAFE(HttpStatus.BAD_GATEWAY, "Nao foi possivel gerar um plano seguro para o teu perfil. Tenta novamente."),
+    LSA033_ADHOC_RECIPE_UNSAFE(HttpStatus.BAD_GATEWAY, "Nao foi possivel gerar uma receita segura para o teu perfil. Tenta novamente."),    LSA099_INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR, "Erro interno. A equipa foi notificada.");
 
     private final HttpStatus status;
     private final String defaultMessage;

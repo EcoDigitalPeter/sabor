@@ -29,15 +29,32 @@ public class AdminRecipeController {
     private final RecipeService recipeService;
     private final UserContextService userContext;
     private final RecipeImageService recipeImageService;
+    private final RecipeMacroEstimateService macroEstimateService;
 
     public AdminRecipeController(
         RecipeService recipeService,
         UserContextService userContext,
-        RecipeImageService recipeImageService
+        RecipeImageService recipeImageService,
+        RecipeMacroEstimateService macroEstimateService
     ) {
         this.recipeService = recipeService;
         this.userContext = userContext;
         this.recipeImageService = recipeImageService;
+        this.macroEstimateService = macroEstimateService;
+    }
+
+    @PostMapping("/estimate-macros")
+    public ApiResponse<RecipeMacroEstimateService.Estimate> estimateMacros(
+        @Valid @RequestBody RecipeMacroEstimateRequest request
+    ) {
+        return ApiResponse.success(macroEstimateService.estimate(request.ingredients()));
+    }
+
+    @PostMapping("/recalculate-macros")
+    public ApiResponse<java.util.List<RecipeMacroEstimateService.RecalculationRow>> recalculateMacros(
+        @RequestParam(defaultValue = "false") boolean apply
+    ) {
+        return ApiResponse.success(macroEstimateService.recalculate(apply));
     }
 
     @GetMapping

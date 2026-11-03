@@ -23,6 +23,7 @@ public class RecipeService {
     private final RecipeRepository recipes;
     private final IngredientRepository ingredients;
     private final RecipeMacroCalculator macroCalculator;
+    private final UnitWeightService unitWeights;
     private final RecipeCostCalculator costCalculator;
     private final RecipePublicationValidator publicationValidator;
     private final RecipeSwapReasonRepository swapReasons;
@@ -33,6 +34,7 @@ public class RecipeService {
         RecipeRepository recipes,
         IngredientRepository ingredients,
         RecipeMacroCalculator macroCalculator,
+        UnitWeightService unitWeights,
         RecipeCostCalculator costCalculator,
         RecipePublicationValidator publicationValidator,
         RecipeSwapReasonRepository swapReasons,
@@ -42,6 +44,7 @@ public class RecipeService {
         this.recipes = recipes;
         this.ingredients = ingredients;
         this.macroCalculator = macroCalculator;
+        this.unitWeights = unitWeights;
         this.costCalculator = costCalculator;
         this.publicationValidator = publicationValidator;
         this.swapReasons = swapReasons;
@@ -171,7 +174,7 @@ public class RecipeService {
         );
         recipe.replaceIngredients(resolveIngredientLines(ingredientLines));
         recipe.replaceSteps(resolveSteps(stepTexts));
-        recipe.applyCalculatedMacros(macroCalculator.calculate(recipe.ingredients()));
+        recipe.applyCalculatedMacros(macroCalculator.calculate(recipe.ingredients(), unitWeights.resolve(recipe.ingredients())));
         recipe.applyEstimatedCost(costCalculator.calculate(recipe.ingredients()));
         recipe.markAiGenerated(userId);
         return recipes.save(recipe);
@@ -214,7 +217,7 @@ public class RecipeService {
         if (request.macrosOverride()) {
             recipe.applyOverrideMacros(request.kcal(), request.proteinPct(), request.carbsPct(), request.fatPct(), request.fiberPct());
         } else {
-            RecipeMacros macros = macroCalculator.calculate(recipe.ingredients());
+            RecipeMacros macros = macroCalculator.calculate(recipe.ingredients(), unitWeights.resolve(recipe.ingredients()));
             recipe.applyCalculatedMacros(macros);
         }
     }

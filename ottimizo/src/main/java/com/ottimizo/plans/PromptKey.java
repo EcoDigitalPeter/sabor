@@ -7,7 +7,9 @@ import java.util.Arrays;
 public enum PromptKey {
     WEEKLY_POOL_SYSTEM,
     ADHOC_SYSTEM,
-    MEAL_COMPOSITION_RULES;
+    MEAL_COMPOSITION_RULES,
+    MEAL_SAFETY_CHECKER_SYSTEM,
+    UNIT_WEIGHT_ESTIMATOR_SYSTEM;
 
     public static PromptKey from(String value) {
         return Arrays.stream(values())

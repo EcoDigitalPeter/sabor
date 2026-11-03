@@ -12,12 +12,12 @@ const BENEFITS = [
   {
     icon: "/images/beneficios/orcamento.svg",
     title: "Cabe no orçamento",
-    body: "Dizes quanto podes gastar; as receitas respeitam isso.",
+    body: "Define quanto queres gastar e a Ottimizzo cria um plano alimentar ajustado ao teu orçamento.",
   },
   {
     icon: "/images/beneficios/sabor.svg",
     title: "Come melhor, sem abdicar do sabor",
-    body: "Menos sal, menos açúcar — sem perder o prazer de comer bem.",
+    body: "Refeições equilibradas e saborosas, porque comer melhor também deve dar prazer.",
   },
   {
     icon: "/images/beneficios/saude.svg",

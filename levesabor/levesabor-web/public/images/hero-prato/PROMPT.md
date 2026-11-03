@@ -10,3 +10,7 @@
 > Formato quadrado 1:1, 960×960 px, fundo transparente ou facilmente recortável (o prato deve preencher o enquadramento, sem elementos de fundo distrativos).
 >
 > NÃO incluir: texto, logótipos, mãos, talheres a segurar o prato, marcas de água. A comida deve ser fotorrealista e apetitosa — este é o único elemento fotográfico da landing, ao contrário do resto (ilustrações planas de marca).
+
+---
+
+**Actualização:** o `hero-prato.webp` em uso é agora a fotografia fornecida pelo cliente "Leveza ao Anoitecer" (peixe grelhado com puré de batata-doce e brócolos; origem `esquemas/07_Leveza_ao_Anoitecer.jpg`), 378×488 px. O prompt acima fica só como referência histórica; o selo do hero em `LandingPage.tsx` descreve este prato.

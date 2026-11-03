@@ -23,10 +23,10 @@ export const SHOWCASE_MEAL_ENTRIES: MealPlanEntry[] = [
     feedback: "NONE",
     recipe: {
       recipeId: 101,
-      name: "Papas de milho com amendoim",
+      name: "Papinha de amendoim com banana",
       kcal: 320,
-      prepMinutes: 15,
-      macros: { proteina: 10, carbs: 58, gordura: 12, fibra: 6 },
+      prepMinutes: 10,
+      macros: { proteina: 12, carbs: 58, gordura: 24, fibra: 6 },
     },
   },
   {
@@ -35,10 +35,10 @@ export const SHOWCASE_MEAL_ENTRIES: MealPlanEntry[] = [
     feedback: "LIKE",
     recipe: {
       recipeId: 102,
-      name: "Matapa de amendoim com xima",
-      kcal: 610,
+      name: "Xima com matapa e camarão",
+      kcal: 620,
       prepMinutes: 40,
-      macros: { proteina: 22, carbs: 48, gordura: 26, fibra: 11 },
+      macros: { proteina: 24, carbs: 48, gordura: 22, fibra: 6 },
     },
   },
   {
@@ -47,24 +47,24 @@ export const SHOWCASE_MEAL_ENTRIES: MealPlanEntry[] = [
     feedback: "NONE",
     recipe: {
       recipeId: 103,
-      name: "Caril de peixe com arroz integral",
-      kcal: 560,
-      prepMinutes: 35,
-      macros: { proteina: 32, carbs: 44, gordura: 18, fibra: 7 },
+      name: "Caril de peixe (garoupa) com arroz",
+      kcal: 640,
+      prepMinutes: 45,
+      macros: { proteina: 28, carbs: 44, gordura: 22, fibra: 6 },
     },
   },
 ];
 
 export const SHOWCASE_RECIPE = {
-  name: "Matapa de amendoim com xima",
-  kcal: 610,
-  macros: { proteina: 22, carbs: 48, gordura: 26, fibra: 11 },
+  name: "Xima com matapa e camarão",
+  kcal: 620,
+  macros: { proteina: 24, carbs: 48, gordura: 22, fibra: 6 },
   ingredients: [
-    "Folhas de mandioca — 300 g",
-    "Amendoim torrado — 100 g",
-    "Leite de coco — 200 ml",
-    "Alho — 2 dentes",
-    "Xima de milho — 1 chávena",
+    "Farinha de milho (fuba) — 120 g",
+    "Folhas de mandioca (matapa) — 150 g",
+    "Camarão — 100 g",
+    "Leite de coco — 100 ml",
+    "Alho — 5 g",
   ],
 };
 

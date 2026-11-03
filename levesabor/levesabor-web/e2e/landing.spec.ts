@@ -37,7 +37,7 @@ test.describe("Landing v2", () => {
   test("galeria de pratos expande com MacroRing e CTA", async ({ page }) => {
     await page.goto("/#pratos");
     const gallery = page.locator("#pratos");
-    const trigger = gallery.getByRole("button", { name: /Matapa de amendoim/i });
+    const trigger = gallery.getByRole("button", { name: /Sabores da nossa terra/i });
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
     await trigger.click();
     await expect(trigger).toHaveAttribute("aria-expanded", "true");

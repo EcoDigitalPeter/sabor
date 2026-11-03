@@ -2148,10 +2148,40 @@ type RecipeInput = {
   servings?: number;
   estimatedCostMt?: number | null;
   healthTags?: string[];
-  macrosOverride?: Macros;
+  // Contrato real do backend: boolean + kcal e percentagens planas. O objeto Macros fica aceite
+  // só porque api.d.ts ainda descreve o contrato antigo.
+  macrosOverride?: boolean | Macros;
+  kcal?: number | null;
+  proteinPct?: number | null;
+  carbsPct?: number | null;
+  fatPct?: number | null;
+  fiberPct?: number | null;
   ingredients: RecipeIngredientLine[];
   steps: RecipeStepInput[];
 };
+type RecipeWithOverride = Recipe & { macrosOverride?: boolean };
+
+function resolveRecipeMacros(
+  body: RecipeInput,
+  computed: { kcal: number; macros: Macros },
+): { kcal: number; macros: Macros; override: boolean } {
+  if (body.macrosOverride === true) {
+    return {
+      kcal: body.kcal ?? computed.kcal,
+      macros: {
+        proteina: body.proteinPct ?? 0,
+        carbs: body.carbsPct ?? 0,
+        gordura: body.fatPct ?? 0,
+        fibra: body.fiberPct ?? 0,
+      },
+      override: true,
+    };
+  }
+  if (body.macrosOverride && typeof body.macrosOverride === "object") {
+    return { kcal: computed.kcal, macros: body.macrosOverride, override: true };
+  }
+  return { ...computed, override: false };
+}
 
 // Macros derivadas dos ingredientes × nutrição de ADMIN_INGREDIENTS (kcalPer100g etc. tratados
 // como "por 100 unidades de quantity" no mock — sem conversão de unidades); macrosOverride do
@@ -2199,8 +2229,8 @@ export function createRecipe(body: RecipeInput): MockResult<Recipe> {
   if (isDuplicateRecipeName(name)) {
     return errResult("LSA006_DUPLICATE", "Já existe uma receita com este nome.", 409);
   }
-  const computed = computeMacrosFromIngredients(body.ingredients ?? []);
-  const recipe: Recipe = {
+  const resolved = resolveRecipeMacros(body, computeMacrosFromIngredients(body.ingredients ?? []));
+  const recipe: RecipeWithOverride = {
     id: nextRecipeId++,
     name,
     description: body.description ?? null,
@@ -2208,8 +2238,9 @@ export function createRecipe(body: RecipeInput): MockResult<Recipe> {
     servings: body.servings ?? 1,
     estimatedCostMt: body.estimatedCostMt ?? null,
     healthTags: body.healthTags ?? [],
-    kcal: computed.kcal,
-    macros: body.macrosOverride ?? computed.macros,
+    kcal: resolved.kcal,
+    macros: resolved.macros,
+    macrosOverride: resolved.override,
     status: "DRAFT",
     likeCount: 0,
     dislikeCount: 0,
@@ -2231,18 +2262,71 @@ export function updateRecipe(id: number, body: RecipeInput): MockResult<Recipe> 
     return errResult("LSA006_DUPLICATE", "Já existe uma receita com este nome.", 409);
   }
   const ingredients = body.ingredients ?? recipe.ingredients ?? [];
-  const computed = computeMacrosFromIngredients(ingredients);
+  const resolved = resolveRecipeMacros(body, computeMacrosFromIngredients(ingredients));
   recipe.name = name;
   recipe.description = body.description ?? null;
   recipe.prepMinutes = body.prepMinutes ?? recipe.prepMinutes;
   recipe.servings = body.servings ?? recipe.servings;
   recipe.estimatedCostMt = body.estimatedCostMt ?? null;
   recipe.healthTags = body.healthTags ?? [];
-  recipe.kcal = computed.kcal;
-  recipe.macros = body.macrosOverride ?? computed.macros;
+  recipe.kcal = resolved.kcal;
+  recipe.macros = resolved.macros;
+  (recipe as RecipeWithOverride).macrosOverride = resolved.override;
   recipe.ingredients = ingredients;
   recipe.steps = body.steps ?? recipe.steps ?? [];
   return okResult(recipe);
+}
+
+// POST /admin/recipes/estimate-macros — espelha a forma da resposta real. Unidades não métricas
+// assumem 50 g por unidade e aparecem como "AI", para o ecrã mostrar o detalhe no dev/e2e.
+export function estimateRecipeMacros(
+  lines: { ingredientId: number; quantity: number; unit: string }[],
+): MockResult<unknown> {
+  if (!lines || lines.length === 0) {
+    return errResult("LSA001_VALIDATION", "Adicione pelo menos um ingrediente.", 400);
+  }
+  let kcalTotal = 0;
+  const grams = { proteina: 0, carbs: 0, gordura: 0, fibra: 0 };
+  const warnings: string[] = [];
+  const detail = lines.map((line) => {
+    const ingredient = findIngredient(line.ingredientId);
+    const unit = line.unit.trim().toLowerCase();
+    const metric = ["g", "kg", "ml", "l"].includes(unit);
+    const gramsUsed = metric ? (unit === "kg" || unit === "l" ? line.quantity * 1000 : line.quantity) : line.quantity * 50;
+    const kcalPer100g = ingredient?.kcalPer100g ?? 0;
+    const factor = gramsUsed / 100;
+    const kcal = kcalPer100g * factor;
+    kcalTotal += kcal;
+    grams.proteina += (ingredient?.proteinPer100g ?? 0) * factor;
+    grams.carbs += (ingredient?.carbsPer100g ?? 0) * factor;
+    grams.gordura += (ingredient?.fatPer100g ?? 0) * factor;
+    grams.fibra += (ingredient?.fiberPer100g ?? 0) * factor;
+    const warning = kcalPer100g === 0 ? `${ingredient?.name ?? "Ingrediente"} não tem calorias registadas.` : null;
+    if (warning) warnings.push(warning);
+    return {
+      ingredientId: line.ingredientId,
+      ingredientName: ingredient?.name ?? `#${line.ingredientId}`,
+      quantity: line.quantity,
+      unit: line.unit,
+      kcalPer100g,
+      gramsUsed: Math.round(gramsUsed * 100) / 100,
+      kcal: Math.round(kcal * 100) / 100,
+      origin: metric ? "DIRECT" : "AI",
+      warning,
+    };
+  });
+  const pct = (g: number, kcalPerGram: number) =>
+    kcalTotal > 0 ? Math.min(100, Math.round(((g * kcalPerGram) / kcalTotal) * 100)) : 0;
+  return okResult({
+    kcal: Math.round(kcalTotal * 100) / 100,
+    proteinPct: pct(grams.proteina, 4),
+    carbsPct: pct(grams.carbs, 4),
+    fatPct: pct(grams.gordura, 9),
+    fiberPct: pct(grams.fibra, 4),
+    lines: detail,
+    warnings,
+    kcalSuggestions: [],
+  });
 }
 
 export function deleteRecipe(id: number): MockResult<null> {

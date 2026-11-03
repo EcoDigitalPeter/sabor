@@ -88,7 +88,7 @@ export default function PlanoPage() {
         <EmptyState
           illustration={<BrandIllustration variant="empty-plan" />}
           title="Ainda não tens um plano"
-          description="Gera o teu primeiro plano semanal e recebe pratos moçambicanos escolhidos para ti."
+          description="Gera o teu primeiro plano semanal e recebe refeições escolhidas para ti, de várias cozinhas."
           action={
             <Link href="/plano/gerar" className={styles.emptyCta}>
               Gerar o meu primeiro plano

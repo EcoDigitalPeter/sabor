@@ -170,6 +170,68 @@
   color: var(--clay);
 }
 
+.estimateActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.estimatePanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--tan);
+  border-radius: var(--radius-input);
+  background: var(--cream-card-alt);
+}
+
+.estimateTableWrap {
+  overflow-x: auto;
+}
+
+.estimateTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  color: var(--ink);
+}
+
+.estimateTable th,
+.estimateTable td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--tan);
+  white-space: nowrap;
+}
+
+.estimateTable th {
+  color: var(--clay);
+  font-weight: 600;
+}
+
+.estimateNumber {
+  text-align: right;
+  font-family: var(--font-mono);
+}
+
+.estimateTotal {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 0.95rem;
+  color: var(--ink);
+}
+
+.estimateList {
+  margin: 0;
+  padding-left: 18px;
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  color: var(--clay);
+}
+
 .submitError {
   margin: 0;
   color: var(--error);

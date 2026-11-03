@@ -8,8 +8,46 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { components } from "@/types/api";
 
-export type Recipe = components["schemas"]["Recipe"];
-export type RecipeRequest = components["schemas"]["RecipeRequest"];
+// O backend (RecipeRequest/RecipeResponse.java) usa `macrosOverride` booleano + kcal e percentagens
+// planas; api.d.ts ainda descreve o contrato antigo (objeto Macros) até se voltar a correr `gen:types`.
+export type Recipe = components["schemas"]["Recipe"] & {
+  macrosOverride?: boolean;
+  proteinPct?: number | null;
+  carbsPct?: number | null;
+  fatPct?: number | null;
+  fiberPct?: number | null;
+};
+export type RecipeRequest = Omit<components["schemas"]["RecipeRequest"], "macrosOverride"> & {
+  macrosOverride?: boolean;
+  kcal?: number | null;
+  proteinPct?: number | null;
+  carbsPct?: number | null;
+  fatPct?: number | null;
+  fiberPct?: number | null;
+};
+
+export type EstimateIngredientLine = { ingredientId: number; quantity: number; unit: string };
+export type RecipeMacroEstimateOrigin = "DIRECT" | "TABLE" | "AI" | "MISSING";
+export type RecipeMacroEstimate = {
+  kcal: number;
+  proteinPct: number;
+  carbsPct: number;
+  fatPct: number;
+  fiberPct: number;
+  lines: {
+    ingredientId: number;
+    ingredientName: string;
+    quantity: number;
+    unit: string;
+    kcalPer100g: number;
+    gramsUsed: number | null;
+    kcal: number;
+    origin: RecipeMacroEstimateOrigin;
+    warning: string | null;
+  }[];
+  warnings: string[];
+  kcalSuggestions: { ingredientId: number; ingredientName: string; kcalPer100g: number }[];
+};
 export type RecipeStatus = NonNullable<Recipe["status"]>;
 type PageResponse = components["schemas"]["PageResponse"];
 type RecipePage = Omit<PageResponse, "items"> & { items?: Recipe[] };
@@ -74,6 +112,17 @@ export function useUpdateRecipe(id: number) {
       queryClient.invalidateQueries({ queryKey: ["admin-recipes"] });
       queryClient.invalidateQueries({ queryKey: ["admin-recipe", id] });
     },
+  });
+}
+
+// POST /admin/recipes/estimate-macros — não grava a receita; só devolve o detalhe para revisão.
+export function useEstimateRecipeMacros() {
+  return useMutation({
+    mutationFn: (ingredients: EstimateIngredientLine[]) =>
+      api<RecipeMacroEstimate>("/admin/recipes/estimate-macros", {
+        method: "POST",
+        body: JSON.stringify({ ingredients }),
+      }),
   });
 }
 

@@ -1,0 +1,2 @@
+PASS=OttimizoTeste!1787730471Aa1
+EMAIL=dev.catalyzer+ottimizo-test-1787730470@gmail.com

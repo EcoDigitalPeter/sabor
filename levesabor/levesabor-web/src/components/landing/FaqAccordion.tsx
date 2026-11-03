@@ -38,7 +38,7 @@ const FAQS = [
   },
   {
     q: "Posso escolher o tipo de cozinha que prefiro?",
-    a: "O catálogo cresce com o tempo. Hoje o foco são pratos moçambicanos reais, adaptados ao teu gosto e perfil.",
+    a: "O catálogo cresce com o tempo. Hoje tens receitas de várias cozinhas, incluindo a moçambicana, adaptadas ao teu gosto e perfil.",
   },
 ];
 
