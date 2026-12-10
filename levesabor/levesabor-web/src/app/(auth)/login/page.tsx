@@ -1,13 +1,14 @@
 // FE-C01 · T-01 Login — ver docs/plano/02-ui-ux-plan.md (T-01) e 01-functional-plan.md (F1-VIS-02)
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
 import { z } from "zod";
 import { login } from "@/lib/auth";
-import { ApiError } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
+import type { Profile } from "@/hooks/useProfile";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
@@ -33,6 +34,13 @@ export default function LoginPage() {
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [emailConfirmed, setEmailConfirmed] = useState(false);
+
+  // Destino da ligação de confirmação. Uma ligação expirada traz `error` no hash.
+  useEffect(() => {
+    const confirmed = new URLSearchParams(window.location.search).get("confirmado") === "1";
+    setEmailConfirmed(confirmed && !window.location.hash.includes("error"));
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,7 +65,10 @@ export default function LoginPage() {
       } else if (session?.role === "LOJISTA") {
         router.push("/loja/produtos");
       } else {
-        router.push("/inicio");
+        // Com confirmação de email, o primeiro login é a primeira entrada na app:
+        // sem objectivo no perfil, o onboarding ainda não foi feito.
+        const profile = await api<Profile>("/me/profile").catch(() => null);
+        router.push(profile && !profile.goal ? "/onboarding" : "/inicio");
       }
     } catch (err) {
       // Mensagem nunca distingue "email não existe" de "password errada" (F1-VIS-02) —
@@ -65,6 +76,9 @@ export default function LoginPage() {
       // inválidas, rede) mostra a mesma mensagem genérica.
       if (err instanceof ApiError && err.code === "LSA003_ACCOUNT_SUSPENDED") {
         setBannerMessage(err.message);
+      } else if (err instanceof ApiError && err.code === "email_not_confirmed") {
+        // O Supabase só devolve este código com a password certa.
+        setBannerMessage("Falta confirmares o teu email. Abre a ligação que te enviámos e volta a entrar.");
       } else {
         setBannerMessage(GENERIC_ERROR_MESSAGE);
       }
@@ -111,6 +125,12 @@ export default function LoginPage() {
             >
               Entrar
             </h1>
+
+            {emailConfirmed && !bannerMessage ? (
+              <p role="status" style={{ margin: "0 0 16px", color: "var(--ink)" }}>
+                Email confirmado. Já podes entrar.
+              </p>
+            ) : null}
 
             {bannerMessage ? (
               <div style={{ marginBottom: "16px" }}>

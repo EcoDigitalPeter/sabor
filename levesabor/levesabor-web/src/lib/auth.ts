@@ -89,11 +89,14 @@ export async function login(email: string, password: string): Promise<Session> {
   }
   const { data, error } = await getSupabase().auth.signInWithPassword({ email, password });
   if (error) {
-    throw new ApiError(error.message);
+    throw new ApiError(error.message, error.code);
   }
   setAccessToken(data.session?.access_token ?? null);
   return bootstrapSession();
 }
+
+// Devolve null quando o Supabase exige confirmação do email: a conta fica criada,
+// mas sem sessão, e o AppUser local só nasce no primeiro login.
 
 export async function register(
   name: string,
@@ -108,14 +111,21 @@ export async function register(
     });
     return applyAuthResult(result);
   }
-  const { data, error } = await getSupabase().auth.signUp({ email, password, options: { data: { name } } });
+  const { data, error } = await getSupabase().auth.signUp({
+    email,
+    password,
+    options: { data: { name }, emailRedirectTo: `${window.location.origin}/login?confirmado=1` },
+  });
   if (error) {
     throw new ApiError(error.message);
   }
-  setAccessToken(data.session?.access_token ?? null);
+  if (!data.session) {
+    return null;
+  }
+  setAccessToken(data.session.access_token);
   const next = await bootstrapSession(name);
   const refreshed = await getSupabase().auth.refreshSession();
-  setAccessToken(refreshed.data.session?.access_token ?? data.session?.access_token ?? null);
+  setAccessToken(refreshed.data.session?.access_token ?? data.session.access_token);
   return next;
 }
 

@@ -60,6 +60,7 @@ export default function RegistoPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [awaitingEmail, setAwaitingEmail] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -78,12 +79,16 @@ export default function RegistoPage() {
     setFieldErrors({});
     setSubmitting(true);
     try {
-      await register(
+      const session = await register(
         result.data.name,
         result.data.email,
         result.data.password,
         result.data.confirmPassword
       );
+      if (!session) {
+        setAwaitingEmail(result.data.email);
+        return;
+      }
       // Nova conta de cliente aterra sempre no onboarding (F1-VIS-01).
       router.push("/onboarding");
     } catch (err) {
@@ -124,6 +129,27 @@ export default function RegistoPage() {
         </div>
 
         <Card>
+          {awaitingEmail ? (
+            <div role="status" style={{ color: "var(--ink)" }}>
+              <h1
+                style={{
+                  fontFamily: "var(--font-display)",
+                  fontSize: "1.25rem",
+                  fontWeight: 700,
+                  margin: "0 0 16px",
+                }}
+              >
+                Falta só confirmar o teu email
+              </h1>
+              <p style={{ margin: "0 0 12px", overflowWrap: "anywhere" }}>
+                Enviámos uma ligação para <strong>{awaitingEmail}</strong>. Abre-a para activares a
+                conta e depois entra.
+              </p>
+              <p style={{ margin: 0, color: "var(--clay)", fontSize: "0.9rem" }}>
+                Não chegou? Espreita a pasta de correio não solicitado.
+              </p>
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} noValidate>
             <h1
               style={{
@@ -286,6 +312,7 @@ export default function RegistoPage() {
               </Button>
             </div>
           </form>
+          )}
         </Card>
 
         <p
